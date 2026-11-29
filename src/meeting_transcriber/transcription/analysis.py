@@ -107,17 +107,55 @@ def align(env: np.ndarray, shift: int) -> np.ndarray:
     return np.concatenate([np.zeros(max(-shift, 0)), env[max(shift, 0) :]])
 
 
-def is_echo(mic_env: np.ndarray, sys_env: np.ndarray, a: int, b: int) -> bool:
+LAG_BLOCK_S = 120  # how often the delay between the two tracks is measured
+LAG_SEARCH_S = 2.5  # how far the system audio may be ahead of or behind the mic (the two tracks are captured by different clocks that drift apart)
+LAG_MIN_CORR = 0.3  # a block whose best match is weaker than this tells nothing about the delay (nobody was talking, or only you were)
+ECHO_LAG_S = 0.3  # how far from the measured delay a burst may sit and still count
+
+
+def estimate_lags(mic_env: np.ndarray, sys_env: np.ndarray) -> np.ndarray:
+    """The delay between the mic and the system audio, for every envelope frame: out[i] = how many frames later than mic frame i the same
+    sound shows up on the system track (negative: earlier). The mic hears the speakers through the room and its own capture path, so the two tracks do
+    not line up exactly, and they drift: with a USB or Bluetooth device the lag grows by seconds over a long meeting (0.1 s at the start, 0.8 s two hours
+    in). It is measured in blocks of LAG_BLOCK_S by matching loudness, blocks with no clear match take their neighbours' value, and it is
+    interpolated between blocks."""
+    n, block, reach = min(len(mic_env), len(sys_env)), LAG_BLOCK_S * FPS, int(LAG_SEARCH_S * FPS)
+    mic = mic_env[:n]
+    padded = np.concatenate([np.zeros(reach), sys_env[:n], np.zeros(reach)])  # (so the last block can look ahead, and the first behind, like any other)
+    centres, found = [], []
+    for start in range(0, max(n - block // 2, 1), block):
+        end = min(start + block, n)
+        m = mic[start:end]
+        if end - start < block // 2 or m.std() < 1e-6:
+            continue
+        best = (LAG_MIN_CORR, None)
+        for lag in range(-reach, reach + 1):
+            s = padded[start + lag + reach : end + lag + reach]
+            if s.std() < 1e-6:
+                continue
+            c = float(np.corrcoef(m, s)[0, 1])
+            if c > best[0]:
+                best = (c, lag)
+        if best[1] is not None:
+            centres.append((start + end) / 2)
+            found.append(best[1])
+    if not found:
+        return np.zeros(n)
+    return np.interp(np.arange(n), centres, found)  # (before the first and after the last block: that block's value)
+
+
+def is_echo(mic_env: np.ndarray, sys_env: np.ndarray, a: int, b: int, lag: float = 0.0) -> bool:
     """True if the mic burst just mirrors the system audio (speakers bleeding into the mic).
     Compares loudness envelopes, so it works whatever the room does to the sound and whatever
-    language Whisper would have made of it. Real double-talk has an unrelated envelope."""
+    language Whisper would have made of it. Real double-talk has an unrelated envelope.
+    `lag` is the measured delay between the tracks (see estimate_lags): the match is looked for within ECHO_LAG_S of it."""
     m = mic_env[a:b]
     if len(m) < 10 or m.std() < 1e-6:
         return False
     sys_thr = speech_threshold(sys_env) or 1
-    best, lag_max = 0.0, 15  # ±0.3 s for delay between the two capture paths
-    for lag in range(-lag_max, lag_max + 1):
-        lo, hi = a + lag, b + lag
+    best, reach, centre = 0.0, int(ECHO_LAG_S * FPS), int(round(lag))
+    for shift in range(centre - reach, centre + reach + 1):
+        lo, hi = a + shift, b + shift
         if lo < 0 or hi > len(sys_env):
             continue
         s = sys_env[lo:hi]

@@ -552,7 +552,8 @@ a notification and the previous settings stay in effect.
 - **Telling people apart** is by voice only, so it can't know names and it makes mistakes: two similar voices may be merged,
   one person with a varying tone may be split, and a short remark can land on the wrong person. If the count looks wrong, set
   *Number of people* under Settings → Transcription → Speakers.
-- **Echo:** without headphones your mic also hears the speakers. The app drops most of this, but headphones give cleaner results.
+- **Echo:** without headphones your mic also hears the speakers. The app drops most of this, even when the mic and the call drift apart by a second over a long
+  meeting (USB and Bluetooth devices do), but headphones give cleaner results. Where you talk over the call, your own speech is kept.
 - **Accuracy:** language is detected for each burst of speech, so a switch mid-sentence can garble a few words, and very
   short or quiet words are sometimes misheard. Add names to *Names and terms* to help; words from the meeting folder's title
   (after the " - ") are added automatically.
@@ -686,8 +687,10 @@ paused step (a pause during summarizing re-runs only the summary).
 
 Each track is cut into bursts of speech and each burst is transcribed on its own with mlx-whisper, with exact timestamps;
 silence is skipped. Mic bursts whose loudness envelope mirrors the system audio (speaker bleed) are dropped before and after
-transcription. Language is detected per burst (a pause of 1.5 s or more starts a new one), limited to `allowed_languages`;
-very short bursts reuse the previous burst's language. Roughly 30× faster than real time on Apple Silicon.
+transcription; the delay between the two tracks is measured every two minutes (`estimate_lags`: the tracks come from different clocks and drift apart, by 0.8 s over two
+hours in one real meeting) and the match is looked for around it. Language is detected per burst (a pause of 1.5 s or more starts a new one), limited to `allowed_languages`;
+very short bursts reuse the previous burst's language. When a burst is detected as a different language from the one that carries the track (80% or more of its bursts), it is
+decoded in the track's language too and the reading Whisper is surer of is kept: faint speech is often "detected" as English, and Whisper then translates it instead of transcribing it. Roughly 30× faster than real time on Apple Silicon.
 
 If speaker separation is on, the system track is also run through sherpa-onnx (`meeting_transcriber/transcription/diarize.py`). It is the third part of the
 *Transcribing* step in the progress panel: `diarize.py` reports progress through helpers in `meeting_transcriber/processing/progress.py`

@@ -12,7 +12,7 @@ from ..meetings.meeting import Meeting
 from ..processing.control import Stopped
 from ..processing.progress import SPEAKERS_FAILED, speakers_found, transcribing
 from ..settings.model import Settings
-from .analysis import align, envelope, FPS, is_echo, load_wav, muted_frames, SILENT_RMS, speech_regions, speech_threshold, SR, unmuted
+from .analysis import align, envelope, estimate_lags, FPS, is_echo, load_wav, muted_frames, SILENT_RMS, speech_regions, speech_threshold, SR, unmuted
 from .checkpoint import Checkpoint
 from .decoding import transcribe_regions
 from .models import ensure_model
@@ -90,7 +90,8 @@ def _transcribe_meeting(meeting: Meeting, cfg: Settings, progress, ck: Checkpoin
     if mine in tracks and others in tracks:
         # each track starts at its own offset; put the system envelope on the mic's frame grid
         sys_env = align(envs[others], round((tracks[mine][1] - tracks[others][1]) * FPS))
-        kept = [(a, b) for a, b in regions[mine] if not is_echo(envs[mine], sys_env, a, b)]
+        lags = estimate_lags(envs[mine], sys_env)  # the two tracks drift apart over a long meeting: the echo is looked for where it is, not at zero delay
+        kept = [(a, b) for a, b in regions[mine] if not is_echo(envs[mine], sys_env, a, b, lags[min((a + b) // 2, len(lags) - 1)] if len(lags) else 0.0)]
         if len(kept) < len(regions[mine]):
             progress(f"Ignored {len(regions[mine]) - len(kept)} mic burst(s) that were speaker echo")
         regions[mine] = kept

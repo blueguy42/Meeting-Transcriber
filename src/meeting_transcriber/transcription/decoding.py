@@ -92,15 +92,18 @@ def _transcribe_region(mlx_whisper, piece: np.ndarray, cfg: Settings, state: dic
             det = det if det in allowed else (state.get("lang") or allowed[0])
             res = _run(mlx_whisper, piece, cfg, det)
         if not short:
-            state["lang"] = det
             votes = state.setdefault("votes", {})
             main = _dominant(votes)
-            votes[det] = votes.get(det, 0) + 1
-            if main and det != main and _confidence(res) < -0.9:
-                # a shaky "other language" guess on a track that is almost all one language: retry in that one
+            chosen = det
+            if main and det != main:
+                # Whisper reads faint or muffled speech (the other people through your mic) as English quite often, and when it does it does not
+                # transcribe the Indonesian it hears but translates it. On a track that is almost all one language, decode the burst in that one
+                # too and keep the reading Whisper is surer of: a real English sentence is much more certain in English than as Indonesian.
                 retry = _run(mlx_whisper, piece, cfg, main)
-                if _confidence(retry) > _confidence(res):
-                    res = retry
+                if _confidence(retry) >= _confidence(res):
+                    res, chosen = retry, main
+            state["lang"] = chosen
+            votes[chosen] = votes.get(chosen, 0) + 1
     return res
 
 
