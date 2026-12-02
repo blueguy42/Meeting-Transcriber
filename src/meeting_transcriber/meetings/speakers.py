@@ -1,37 +1,36 @@
-"""Who the other people in a meeting are: their names, kept in meta.json, and the transcript lines that carry them.
+"""Who the other people in a meeting are: their names, and the transcript lines that carry them.
 
 The transcript writes the speakers the voice separation found as "Others 1", "Others 2"... (the *raw labels*, numbered by how
-much they talk). A name for one is kept in meta.json under "speakers":
-
-    "speakers": {"Others 1": {"name": "Budi", "by": "claude", "evidence": "Budi here, I'll cover the budget", "at": "00:06"},
-                 "Others 3": {"name": "Rina", "by": "user"}}
-
-and transcript.md is written with the names. Two files keep what that rewriting would otherwise lose: speakers.lines.json remembers the raw
-label of every line of the other people (so two speakers given one name stay two, and a name can be taken back), and speakers.log.json is
-the history: every answer of Claude's with all the proof it offered (used or not), and every change of a name. "by" says who chose it: Claude (from the transcript) or the user, whose choice a later
-run never changes. A raw label with no entry is simply not named yet. meta.json also remembers "speakers_checked" (Claude looked) and
-"summary_stale" (the names changed after the summary was written).
+much they talk). Names for them are given by Claude (from the transcript) or by you, whose choice a later run never changes, and
+transcript.md is rewritten with them. What that rewriting would lose is kept in speakers.json (see speaker_store.py): which voice every
+line came from, so two speakers given one name stay two and a name can be taken back, and the history of Claude's answers and your changes.
 """
 
 import hashlib
-import json
 import os
 import re
-from datetime import datetime
 from pathlib import Path
 
 from ..settings.model import Settings
+from . import speaker_store as store
 from .meeting import Meeting
 
 LINE = re.compile(r"^\[(\d+):(\d\d):(\d\d)\] ([^:\n]+): (.*)$")
 SAMPLE_SECONDS = 6.0  # how much of a voice one sample plays
 SAMPLES = 3  # how many samples a speaker offers
 MAX_NAME = 40
-MAX_EVENTS = 300  # the history keeps this many entries per meeting
 
 
-def _raw_pattern(cfg: Settings) -> re.Pattern:
-    return re.compile(rf"^{re.escape(cfg.others_label)}( \d+)?$")
+def _label(meeting: Meeting, cfg: Settings) -> str:
+    """The word the raw labels of this meeting start with: the one it was transcribed with, else the setting."""
+    doc = store.load(meeting, cfg.others_label)
+    return doc["label"] if doc["lines"] or doc["history"] else cfg.others_label
+
+
+
+
+def _raw_pattern(meeting: Meeting, cfg: Settings) -> re.Pattern:
+    return re.compile(rf"^{re.escape(_label(meeting, cfg))}( \d+)?$")
 
 
 def parse_line(line: str) -> tuple[float, str, str] | None:
@@ -50,18 +49,28 @@ def lines(meeting: Meeting) -> list[tuple[float, str, str]]:
 
 
 def saved(meeting: Meeting) -> dict:
-    """The names in meta.json: {raw label: {"name", "by", ...}}."""
-    try:
-        return dict(meeting.read_meta().get("speakers") or {})
-    except (OSError, ValueError):
-        return {}
+    """The names as they stand: {raw label: {"name", "by", "evidence"?, "at"?}}."""
+    return store.names(store.load(meeting))
+
+
+def history(meeting: Meeting) -> list[dict]:
+    return store.load(meeting)["history"]
+
+
+def checked(meeting: Meeting) -> bool:
+    """Has Claude read the transcript as it is now?"""
+    return store.checked(store.load(meeting))
+
+
+def summary_stale(meeting: Meeting) -> bool:
+    return bool(store.load(meeting).get("summary_stale"))
 
 
 def raw_labels(meeting: Meeting, cfg: Settings) -> list[str]:
     """The other people's raw labels in this transcript ("Others 1"...), in order, named or not."""
     names = saved(meeting)
     seen = {s for _, s, _ in lines(meeting)}
-    pattern = _raw_pattern(cfg)
+    pattern = _raw_pattern(meeting, cfg)
     out = [s for s in seen if pattern.match(s)] + [raw for raw, e in names.items() if e.get("name") in seen]
     out += [raw for raw in line_labels(meeting, cfg) if raw]
     return sorted(dict.fromkeys(out), key=lambda s: (int(re.search(r"\d+$", s).group()) if re.search(r"\d+$", s) else 0, s))
@@ -71,33 +80,18 @@ def shown_name(names: dict, raw: str) -> str:
     return (names.get(raw) or {}).get("name") or raw
 
 
-def _write_json(path: Path, data) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1))
-    os.replace(tmp, path)
-
-
 def _key(seconds: float, text: str) -> str:
     """What tells one transcript line from another, whoever it is attributed to."""
     return f"{int(seconds)}:{hashlib.sha1(text.strip().encode()).hexdigest()[:10]}"
 
 
-def _recorded(meeting: Meeting) -> dict[str, list[str]]:
-    """speakers.lines.json: {line key: [raw label, ...] in transcript order} (the same words in the same second can occur twice)."""
-    try:
-        listed = json.loads(meeting.speaker_lines_file.read_text())["lines"]
-        out: dict[str, list[str]] = {}
-        for key, raw in listed:
-            out.setdefault(key, []).append(raw)
-        return out
-    except (OSError, ValueError, KeyError, TypeError):
-        return {}
-
-
 def line_labels(meeting: Meeting, cfg: Settings) -> list[str | None]:
-    """The raw label of every spoken line, in order (None: your own microphone, or a line nobody can place any more). From the record; for a
-    line it does not know (a meeting from before it existed, or an edited transcript) from the line itself when that is unambiguous."""
-    record, names, pattern = _recorded(meeting), saved(meeting), _raw_pattern(cfg)
+    """The raw label of every spoken line, in order (None: your own microphone, or a line nobody can place any more). From speakers.json; for
+    a line it does not know (a meeting from before it existed, or an edited transcript) from the line itself when that is unambiguous."""
+    record: dict[str, list[str]] = {}
+    for key, raw in store.line_pairs(store.load(meeting, cfg.others_label)):
+        record.setdefault(key, []).append(raw)
+    names, pattern = saved(meeting), _raw_pattern(meeting, cfg)
     out = []
     for t, speaker, text in lines(meeting):
         if speaker == cfg.my_label:
@@ -112,35 +106,19 @@ def line_labels(meeting: Meeting, cfg: Settings) -> list[str | None]:
     return out
 
 
-def record_lines(meeting: Meeting, cfg: Settings, labels: list[str | None] | None = None) -> None:
-    """Write speakers.lines.json. Called when a transcript has just been written (every line still carries its raw label), or with the
-    `labels` worked out for an older meeting before its names are changed for the first time."""
-    spoken = lines(meeting)
-    if labels is None:
-        pattern = _raw_pattern(cfg)
-        labels = [s if pattern.match(s) else None for _t, s, _x in spoken]
-    listed = [[_key(t, text), raw] for (t, _s, text), raw in zip(spoken, labels) if raw]
-    _write_json(meeting.speaker_lines_file, {"version": 1, "lines": listed})
+def _runs(meeting: Meeting, labels: list[str | None], label: str) -> list:
+    return store.runs([(_key(t, text), raw) for (t, _s, text), raw in zip(lines(meeting), labels) if raw], label)
 
 
-def log_event(meeting: Meeting, event: str, **data) -> None:
-    """Append to speakers.log.json. The history is worth keeping but never worth failing for."""
-    try:
-        try:
-            events = json.loads(meeting.speakers_log_file.read_text())["events"]
-        except (OSError, ValueError, KeyError, TypeError):
-            events = []
-        events.append({"time": datetime.now().isoformat(timespec="seconds"), "event": event, **data})
-        _write_json(meeting.speakers_log_file, {"events": events[-MAX_EVENTS:]})
-    except OSError:
-        pass
-
-
-def history(meeting: Meeting) -> list[dict]:
-    try:
-        return list(json.loads(meeting.speakers_log_file.read_text())["events"])
-    except (OSError, ValueError, KeyError, TypeError):
-        return []
+def record_lines(meeting: Meeting, cfg: Settings) -> None:
+    """A transcript has just been written (every line still carries its raw label): remember which voice each line came from."""
+    doc = store.prepare(meeting, cfg.others_label)
+    doc["label"] = cfg.others_label
+    pattern = re.compile(rf"^{re.escape(cfg.others_label)}( \d+)?$")
+    labels = [s if pattern.match(s) else None for _t, s, _x in lines(meeting)]
+    doc["lines"] = _runs(meeting, labels, doc["label"])
+    doc["history"].append({"time": store.now(), "transcribed": sorted({store.voice_of(r, doc["label"]) for r in labels if r})})
+    store.save(meeting, doc)
 
 
 def _rewrite(meeting: Meeting, labels: list[str | None], names: dict, fallback: dict[str, str]) -> None:
@@ -170,95 +148,74 @@ def clean_name(raw: str, cfg: Settings) -> str:
     return name
 
 
-def set_names(meeting: Meeting, cfg: Settings, wanted: dict[str, dict]) -> None:
-    """Give raw labels their names: {raw label: {"name", "by", "evidence"?, "at"?}}. An empty name takes the label's name away again.
-    Names a user chose are not replaced by Claude's. Rewrites transcript.md, notes that the summary is out of date, and logs each change."""
-    meta = meeting.read_meta()
-    names = dict(meta.get("speakers") or {})
+def _add(meeting: Meeting, cfg: Settings, entry: dict) -> None:
+    """Add one entry to the history and bring transcript.md in line with the names that follow from it. A change of names after a summary
+    exists marks the summary as out of date."""
     labels = line_labels(meeting, cfg)  # (as things stand, before any name changes)
-    if meeting.has_transcript and not meeting.speaker_lines_file.exists():
-        record_lines(meeting, cfg, labels)  # a meeting from before the record: keep what can still be told, before it gets harder
-    before = {raw: shown_name(names, raw) for raw in set(wanted) | set(names)}
-    changes = []
-    for raw, entry in wanted.items():
-        name = clean_name(entry.get("name", ""), cfg)
-        if entry.get("by") == "claude" and (names.get(raw) or {}).get("by") == "user":
-            continue
-        if name:
-            names[raw] = {**{k: v for k, v in entry.items() if k != "name"}, "name": name}
-        else:
-            names.pop(raw, None)
-        if before.get(raw, raw) != shown_name(names, raw):
-            changes.append({"label": raw, "from": before.get(raw, raw), "to": shown_name(names, raw), "by": entry.get("by")})
-    change = {old: shown_name(names, raw) for raw, old in before.items() if old != shown_name(names, raw)}
+    doc = store.prepare(meeting, cfg.others_label)
+    if not doc["lines"]:  # a meeting from before the record: keep what can still be told, before it gets harder
+        doc["lines"] = _runs(meeting, labels, doc["label"])
+    old = store.names(doc)
+    doc["history"].append({"time": store.now(), **entry})
+    names = store.names(doc)
+    before = {raw: shown_name(old, raw) for raw in {*old, *names}}
+    change = {was: shown_name(names, raw) for raw, was in before.items() if was != shown_name(names, raw)}
     # for lines whose voice is not known: only follow a name when everyone who carried it now carries the same new one
-    unanimous = {old: new for old, new in change.items() if {shown_name(names, r) for r, was in before.items() if was == old} == {new}}
+    unanimous = {was: new for was, new in change.items() if {shown_name(names, r) for r, w in before.items() if w == was} == {new}}
+    if change and meeting.summaries():
+        doc["summary_stale"] = True
+    store.save(meeting, doc)
     if change and meeting.has_transcript:
         _rewrite(meeting, labels, names, unanimous)
-    meta["speakers"] = names
-    if change and meeting.summaries():
-        meta["summary_stale"] = True
-    meeting.write_meta(meta)
-    for c in changes:
-        log_event(meeting, "name", **c)
 
 
 def rename(meeting: Meeting, cfg: Settings, raw: str, name: str) -> None:
     """The user's choice for one speaker ('' = back to the raw label)."""
-    set_names(meeting, cfg, {raw: {"name": name, "by": "user"}})
+    name = clean_name(name, cfg)
+    current = saved(meeting).get(raw)
+    if (not name and current is None) or (current and current["name"] == name and current["by"] == "user"):
+        return  # nothing to change
+    _add(meeting, cfg, {"set": {**store.who(raw, _label(meeting, cfg)), "name": name}})
 
 
-def mark_checked(meeting: Meeting, people: list[str] | None = None) -> None:
-    """Claude has read this transcript. `people` are the names of people it saw mentioned: they are suggested when a speaker is named by hand."""
-    meta = meeting.read_meta()
-    meta["speakers_checked"] = True
-    if people is not None:
-        meta["people"] = people
-    meeting.write_meta(meta)
+def add_claude_run(meeting: Meeting, cfg: Settings, run: dict) -> None:
+    """One answer of Claude's, as judged (see speaker_store for the shape): the names it proved take effect, except over yours."""
+    _add(meeting, cfg, {"claude": run})
+
+
+def note_failure(meeting: Meeting, cfg: Settings, code: int, error: str) -> None:
+    doc = store.prepare(meeting, cfg.others_label)
+    doc["history"].append({"time": store.now(), "claude_failed": {"code": code, "error": error}})
+    store.save(meeting, doc)
+
+
+def who(meeting: Meeting, cfg: Settings, raw: str) -> dict:
+    """How the history refers to a raw label of this meeting."""
+    return store.who(raw, _label(meeting, cfg))
 
 
 def mark_summary_current(meeting: Meeting) -> None:
     """A summary was just written from the current transcript."""
-    try:
-        meta = meeting.read_meta()
-    except (OSError, ValueError):
-        return
-    if meta.pop("summary_stale", None):
-        meeting.write_meta(meta)
+    if summary_stale(meeting):
+        doc = store.prepare(meeting)
+        doc.pop("summary_stale", None)
+        store.save(meeting, doc)
 
 
 def apply_saved(meeting: Meeting, cfg: Settings) -> None:
-    """After a transcript was written afresh (with raw labels): put back the names the user chose, for the speakers still there.
-    Claude's names are dropped (it looks again); so is anything that no longer fits, e.g. fewer speakers than before."""
-    try:
-        meta = meeting.read_meta()
-    except (OSError, ValueError):
-        return
-    old = meta.get("speakers") or {}
-    # by voice, not by the name shown: this can run again over a transcript that already carries your names (a paused naming step)
-    present = {s for _, s, _ in lines(meeting)} | {raw for raw in line_labels(meeting, cfg) if raw}
-    keep = {raw: e for raw, e in old.items() if e.get("by") == "user" and raw in present}
-    if old != keep or meta.get("speakers_checked"):
-        meta["speakers"] = keep
-        meta.pop("speakers_checked", None)
-        meeting.write_meta(meta)
-    if keep and meeting.has_transcript:
-        _rewrite(meeting, line_labels(meeting, cfg), keep, {})
-        log_event(meeting, "kept", names={raw: e["name"] for raw, e in keep.items()})
-    dropped = {raw: e.get("name") for raw, e in old.items() if raw not in keep}
-    if dropped:
-        log_event(meeting, "dropped", names=dropped, why="the meeting was transcribed again")
+    """After a transcript was written afresh (with raw labels): put back the names that still hold, which are the ones you chose
+    for voices that are still there."""
+    names = saved(meeting)
+    if names and meeting.has_transcript:
+        _rewrite(meeting, line_labels(meeting, cfg), names, {})
 
 
 def roster(meeting: Meeting, cfg: Settings) -> list[str]:
     """Names to suggest when someone is named by hand: the people Claude saw mentioned in the transcript, and the names already used here.
     (Only people: the words of the meeting's title or the terms in Settings are not names.)"""
-    try:
-        seen = list(meeting.read_meta().get("people") or [])
-    except (OSError, ValueError):
-        seen = []
-    used = [e["name"] for e in saved(meeting).values() if e.get("name")]
-    return list(dict.fromkeys(w for w in [*used, *seen] if w and w.lower() != cfg.my_label.lower()))
+    doc = store.load(meeting, cfg.others_label)
+    used = [e["name"] for e in store.names(doc).values()]
+    return list(dict.fromkeys(w for w in [*used, *store.people(doc)] if w and w.lower() != cfg.my_label.lower()))
 
 
 # ---- the rows of the processing panel

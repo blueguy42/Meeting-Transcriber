@@ -381,7 +381,7 @@ The app tells the other people on a call apart by their voices, but a voice has 
 speaker only when the transcript itself shows the name: someone introduces themselves ("Budi here"), is addressed and answers ("Dina,
 over to you"), or says their name in a roll call. Names you already gave the app (*Names and terms*, your notes, the meeting
 title) help it choose between similar spellings, but are never proof on their own. Anyone it cannot prove stays "Others 3". It never
-renames "Me", and never gives two people the same name. The proof for each name is kept in `meta.json`, and hovering a name shows it.
+renames "Me", and never gives two people the same name. The proof for each name is kept in the meeting's `speakers.json`, and hovering a name shows it.
 
 <p align="center">
   <img src="docs/screenshots/speakers-naming.png" alt="Claude reads the transcript and names the speakers it has proof for; the rules it follows" width="900">
@@ -401,9 +401,9 @@ finishes; for any other one use **⋮ → Process a meeting → Name speakers…
 - Switch the Claude step off with **Settings → Transcription → Speakers → Name them from the transcript**. It needs Claude Code and
   *Tell them apart* to be on; without them the speakers simply stay "Others N".
 - If the recording was deleted, the play buttons are dimmed; the written line stays.
-- The names are written into `transcript.md`, so the summary, the Word file and the MCP tools all use them. The meeting folder also keeps a history in
-  `speakers.log.json` (every proof Claude offered, which names it was not allowed to use and why, and each rename), and `speakers.lines.json` remembers
-  which voice every line came from: giving two voices the same name can be undone.
+- The names are written into `transcript.md`, so the summary, the Word file and the MCP tools all use them. The meeting folder also keeps `speakers.json`:
+  which voice every line came from (so giving two voices the same name can be undone) and the history of the names (every proof Claude offered,
+  which names it was not allowed to use and why, and each change you made).
 
 ### Summary styles
 
@@ -430,15 +430,14 @@ Each meeting gets its own folder inside `~/Documents/Meetings` (changeable in Se
 ├── summary-<style>.md      the summary as text, one file per style (e.g. summary-default.md)
 ├── transcript.md           the full transcript, with timestamps and screenshot markers
 ├── notes.txt               the notes you typed (only if you took notes)
-├── speakers.log.json       what happened to the speakers' names: Claude's proof and every rename
-├── speakers.lines.json     which voice each line came from, so a name can be changed back
+├── speakers.json           the speakers: which voice each line came from, and the history of their names
 ├── documents/              the documents you added (only if you added some)
 │   ├── Anggaran-Q4.pdf     the copy of each file
 │   ├── documents.json      what was added, and when
 │   └── extracted/          the text read from each file, for Claude
 ├── shots/                  every screenshot you took
 ├── recordings/             the audio (your mic and the other participants)
-└── meta.json               timing information the app needs, and the speakers' names
+└── meta.json               timing information the app needs
 ```
 
 - The folder name starts as the date and time. After the first summary, the **meeting title** is added. Summarizing again
@@ -662,7 +661,6 @@ Run the tests with `.venv/bin/python -m unittest discover tests`. (The OCR tests
   screenshot times all use it, so nothing needs shifting. `cancel()` stops everything and deletes the meeting folder, but only
   when it is directly inside the meetings folder. The Stop-button flyout is `ctl` in `meeting_transcriber/web/popup/` (`ctl.js`, `ctl.css`) / `meeting_transcriber/bar/stop_menu.py`.
 - **`meta.json`** stores the start time, duration and the offsets that align mic, system audio and screenshots, plus
-  `speakers` (`{"Others 1": {"name", "by": "claude" | "user", "evidence", "at"}}`, see below), `speakers_checked` and `summary_stale`, plus
   `complete` (it is saved when the recording starts and kept up to date while it runs, one thread writing it and each save replacing the
   file in one step, so a crash leaves a recording you can still transcribe: it says `false` until you stop, and the transcript then
   warns that the end may be missing), plus
@@ -735,15 +733,19 @@ since the recording started, status, progress, a 300-character preview) and one 
   so nothing in a transcript can make it read or run anything) and asks for JSON. `check()` keeps only what passes: the speaker exists, the name is allowed (never
   the user's own label), and its `evidence` is a piece of a real transcript line; two speakers with the same name get neither unless Claude lists them as the same
   person. A failure only logs "Speaker names skipped" and never fails the meeting.
-- The names live in `meta.json` (`speakers`, keyed by the *raw* label, with `by`: `claude` or `user`; a user's choice is never replaced by Claude's) and `transcript.md` is
-  rewritten with them, line by line, keeping timestamps. `speakers.lines.json` (written by `transcribe.py` while every line still says "Others N"; keyed by the second and a
-  hash of the words) is what rewriting and the samples go by, so merged names stay separable; for older meetings it is built from what can still be told before the first change, and
-  a line nobody can place is left alone. `speakers.log.json` is append-only history (`claude`: reply, accepted, rejected with reasons, all proofs; `name`: each change; `kept` / `dropped`
-  after transcribing again; `claude failed`). Both stay in the meeting folder and hold text only, no audio or voice data. `summary_stale` is set when names change after a summary exists and cleared when a summary is written.
+- Everything about the speakers is in the meeting's `speakers.json` (`meetings/speaker_store.py` describes it), each fact once: `label` (voice 2 is "Others 2"), `lines`
+  (runs of consecutive lines by one voice, each line keyed by its second and a hash of its words; written by `transcribe.py` while every line still says "Others N"), `history`
+  (`transcribed`: the voices found; `claude`: model, every proposal with all its proof and why it was `unused`, merges, people; `set`: your change; `claude_failed`) and
+  `summary_stale`. The current names, who chose them, the proof on hover, whether Claude has looked and the people to suggest are all read off the history, never stored beside it:
+  your choice beats Claude's, and transcribing again keeps only your names, for voices still there. `transcript.md` is rewritten with the names line by line, keeping timestamps,
+  going by `lines`, so merged names stay separable; a line nobody can place is left alone. Text only, no audio or voice data.
+- Meetings from before `speakers.json` kept this in `meta.json`, `speakers.lines.json` and `speakers.log.json`. They are read as they are, and converted the first time
+  something is written; the old files and fields are removed only once the new file gives the same names and line voices (names the old log cannot explain become entries with
+  `"time": null`).
 - The Speakers rows are `app/speaker_controller.py` (rows are cached by file times) and the `.sp*` elements of `web/popup/status.js`. A sample is the longer lines where nobody else
   starts talking within six seconds; `desktop/player.py` plays that stretch of the kept system track (WAV, AAC or FLAC) with `AVAudioPlayer` and a timer. Typing a name uses a
   native dialog with a combo box (`desktop/macos.ask_name`): the panel never takes the keyboard from the meeting app.
-  The names it offers are `meta.json` → `people` (Claude lists every *person* named in the transcript; each must really appear in it) plus names already used there: never the
+  The names it offers are the people in Claude's latest answer (every *person* named in the transcript; each must really appear in it) plus names already used in the meeting: never the
   words of the meeting title or the terms in Settings.
 
 ### How summarizing works
@@ -860,7 +862,7 @@ through `processing` (`progress.py`, `control.py`).
 |---|---|
 | `app/` | the running app. `app.py` owns what the parts share (settings, recorder, jobs, the bar), the hotkeys and quitting, and puts five parts together: `recording_controller.py` (record, pause, mute, screenshots, notes, documents), `processing_controller.py` (summarize / transcribe jobs: queue, pause, resume, cancel), `permission_controller.py` (macOS permission prompts), `speaker_controller.py` (the Speakers rows of a finished meeting: samples, renaming) and `bar_presenter.py` (what the bar shows and what its buttons do) |
 | `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs`; `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
-| `meetings/` | `meeting.py` (`Meeting`: the one place that knows what a meeting folder holds and what each file is called), `speakers.py` (the other speakers' names: kept in `meta.json`, written into `transcript.md`, samples to listen to), then what is in it: `notes.py` (`notes.txt`; panel in `web/notes.html`), `documents.py` (copying, the manifest, the background reader), `ocr.py` (Apple Vision), `audio.py` (the recorded tracks and shrinking them after transcribing) |
+| `meetings/` | `meeting.py` (`Meeting`: the one place that knows what a meeting folder holds and what each file is called), `speakers.py` (the other speakers' names: written into `transcript.md`, samples to listen to), `speaker_store.py` (`speakers.json` and the conversion of the older files), then what is in it: `notes.py` (`notes.txt`; panel in `web/notes.html`), `documents.py` (copying, the manifest, the background reader), `ocr.py` (Apple Vision), `audio.py` (the recorded tracks and shrinking them after transcribing) |
 | `recording/` | `recorder.py` (mic + system audio, pause, mute), `clock.py` (recording time without pauses), `wavtools.py`, `coreaudio.py`, `device_events.py`, `device_toast.py` and `device_watcher.py` (device changes, the toast wording, and noticing a switch when nothing is recording), `screen.py`, `screenshot.py` (choosing the area), `snap.py` (boxes to snap to), `flash.py` |
 | `transcription/` | `transcribe.py` (the whole flow), `models.py` (`ensure_model`: checks the model is complete, downloads it with progress), `analysis.py` (speech and echo detection), `decoding.py` (Whisper), `checkpoint.py` (resume after pause), `segments.py` (merging, labels, markers), `diarize.py` (telling the other people apart, sherpa-onnx) |
 | `processing/` | `pipeline.py` (the processing flow), `jobs.py` and `progress.py` (progress of the meetings being processed), `control.py` (pausing and cancelling; `Stopped` is raised from the progress reports) |

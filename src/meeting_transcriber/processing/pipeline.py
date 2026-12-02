@@ -30,11 +30,7 @@ def process(meeting: Meeting, cfg: Settings, prompt_name: str | None = None, pro
 
 def speakers_still_to_name(meeting: Meeting, cfg: Settings) -> bool:
     """The transcript is written, but the naming step never got to the end (it was paused, cancelled or interrupted)."""
-    try:
-        checked = meeting.read_meta().get("speakers_checked")
-    except (OSError, ValueError):
-        return False
-    return not checked and naming_wanted(meeting, cfg)
+    return not speakers.checked(meeting) and naming_wanted(meeting, cfg)
 
 
 def after_transcript(meeting: Meeting, cfg: Settings, prompt_name: str | None = None, progress=print, summarize: bool | None = None) -> tuple[Meeting, Path]:

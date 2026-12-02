@@ -26,14 +26,14 @@ class SpeakerController:
         meeting = Meeting(job["folder"])
         cfg = self.app.cfg
         try:
-            stamp = (meeting.transcript_file.stat().st_mtime, meeting.meta_file.stat().st_mtime, tuple(cfg.vocabulary), cfg.others_label, cfg.my_label)
+            changed = [f.stat().st_mtime_ns if f.exists() else 0 for f in (meeting.speakers_file, meeting.meta_file)]
+            stamp = (meeting.transcript_file.stat().st_mtime_ns, *changed, tuple(cfg.vocabulary), cfg.others_label, cfg.my_label)
         except OSError:
             return {}
         hit = self._cache.get(job["folder"])
         if hit is None or hit[0] != stamp:
             rows = speakers.rows(meeting, cfg)
-            meta = meeting.read_meta()
-            hit = self._cache[job["folder"]] = (stamp, {"rows": rows, "stale": bool(meta.get("summary_stale")), "checked": bool(meta.get("speakers_checked"))})
+            hit = self._cache[job["folder"]] = (stamp, {"rows": rows, "stale": speakers.summary_stale(meeting), "checked": speakers.checked(meeting)})
         rows = [{**r, "sample": self.sample_at.get((job["folder"], r["label"]), 0), "playing": self.playing == (job["folder"], r["label"]),
                  "showSample": (job["folder"], r["label"]) in self.sample_shown} for r in hit[1]["rows"]]
         return {"speakers": rows, "speakersStale": hit[1]["stale"], "speakersChecked": hit[1]["checked"],

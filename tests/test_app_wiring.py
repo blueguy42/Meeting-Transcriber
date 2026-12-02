@@ -160,7 +160,7 @@ class Wiring(unittest.TestCase):
         a.jobs.finish(job, m.folder, m.transcript_file)
         from meeting_transcriber.meetings import speakers
 
-        speakers.set_names(m, a.cfg, {"Others 1": {"name": "Budi", "by": "claude"}})
+        speakers.add_claude_run(m, a.cfg, {"model": None, "proposals": [{"voice": 1, "name": "Budi", "proof": []}], "same": [], "people": [], "people_not_found": []})
         rows = lambda: {r["label"]: r["showSample"] for r in a.presenter.overlay_status()["jobs"][0]["speakers"]}
         self.assertEqual(rows(), {"Others 1": False, "Others 2": False})  # a named speaker shows no sample until you ask
         a.presenter.overlay_status_action("nextsample", job, "Others 1")
@@ -198,7 +198,7 @@ class Wiring(unittest.TestCase):
             a.processing.process_again(job)
             from meeting_transcriber.meetings import speakers
 
-            speakers.mark_checked(m)
+            speakers.add_claude_run(m, a.cfg, {"model": None, "proposals": [], "same": [], "people": [], "people_not_found": []})
             a.processing.process_again(job)  # already named: only the summary is left
         self.assertEqual([c.kwargs for c in run.call_args_list], [{"from_transcript": True}, {"summarize_only": True}])
 
