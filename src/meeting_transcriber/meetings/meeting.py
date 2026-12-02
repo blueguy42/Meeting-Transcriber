@@ -3,6 +3,8 @@
     meta.json                      what the recording knew (start time, offsets, pauses, device changes)
     recordings/mic.wav, system.wav the audio (compressed to .m4a / .flac after transcribing)
     shots/shot_<seconds>.jpg       screenshots, named by the second of the recording they were taken
+    speakers.lines.json            which voice each line of the other people came from (the original "Others N"), whatever name it carries now
+    speakers.log.json              what happened to the speakers' names: Claude's answers with every proof line, and each rename
     notes.txt                      what you typed in the notes panel
     documents/                     the documents you added (and, in extracted/, the text read from them)
     transcribe.partial.json        where a paused transcription stopped
@@ -50,6 +52,14 @@ class Meeting:
     def audio_dir(self) -> Path:
         """Where the tracks live: recordings/ (older meetings kept them in the meeting folder itself)."""
         return self.recordings_dir if self.recordings_dir.is_dir() else self.folder
+
+    @property
+    def speaker_lines_file(self) -> Path:
+        return self.folder / "speakers.lines.json"
+
+    @property
+    def speakers_log_file(self) -> Path:
+        return self.folder / "speakers.log.json"
 
     @property
     def notes_file(self) -> Path:

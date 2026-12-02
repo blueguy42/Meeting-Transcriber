@@ -401,7 +401,9 @@ finishes; for any other one use **⋮ → Process a meeting → Name speakers…
 - Switch the Claude step off with **Settings → Transcription → Speakers → Name them from the transcript**. It needs Claude Code and
   *Tell them apart* to be on; without them the speakers simply stay "Others N".
 - If the recording was deleted, the play buttons are dimmed; the written line stays.
-- The names are written into `transcript.md`, so the summary, the Word file and the MCP tools all use them.
+- The names are written into `transcript.md`, so the summary, the Word file and the MCP tools all use them. The meeting folder also keeps a history in
+  `speakers.log.json` (every proof Claude offered, which names it was not allowed to use and why, and each rename), and `speakers.lines.json` remembers
+  which voice every line came from: giving two voices the same name can be undone.
 
 ### Summary styles
 
@@ -428,6 +430,8 @@ Each meeting gets its own folder inside `~/Documents/Meetings` (changeable in Se
 ├── summary-<style>.md      the summary as text, one file per style (e.g. summary-default.md)
 ├── transcript.md           the full transcript, with timestamps and screenshot markers
 ├── notes.txt               the notes you typed (only if you took notes)
+├── speakers.log.json       what happened to the speakers' names: Claude's proof and every rename
+├── speakers.lines.json     which voice each line came from, so a name can be changed back
 ├── documents/              the documents you added (only if you added some)
 │   ├── Anggaran-Q4.pdf     the copy of each file
 │   ├── documents.json      what was added, and when
@@ -731,7 +735,10 @@ since the recording started, status, progress, a 300-character preview) and one 
   the user's own label), and its `evidence` is a piece of a real transcript line; two speakers with the same name get neither unless Claude lists them as the same
   person. A failure only logs "Speaker names skipped" and never fails the meeting.
 - The names live in `meta.json` (`speakers`, keyed by the *raw* label, with `by`: `claude` or `user`; a user's choice is never replaced by Claude's) and `transcript.md` is
-  rewritten with them, line by line, keeping timestamps. `summary_stale` is set when names change after a summary exists and cleared when a summary is written.
+  rewritten with them, line by line, keeping timestamps. `speakers.lines.json` (written by `transcribe.py` while every line still says "Others N"; keyed by the second and a
+  hash of the words) is what rewriting and the samples go by, so merged names stay separable; for older meetings it is built from what can still be told before the first change, and
+  a line nobody can place is left alone. `speakers.log.json` is append-only history (`claude`: reply, accepted, rejected with reasons, all proofs; `name`: each change; `kept` / `dropped`
+  after transcribing again; `claude failed`). Both stay in the meeting folder and hold text only, no audio or voice data. `summary_stale` is set when names change after a summary exists and cleared when a summary is written.
 - The Speakers rows are `app/speaker_controller.py` (rows are cached by file times) and the `.sp*` elements of `web/popup/status.js`. A sample is the longer lines where nobody else
   starts talking within six seconds; `desktop/player.py` plays that stretch of the kept system track (WAV, AAC or FLAC) with `AVAudioPlayer` and a timer. Typing a name uses a
   native dialog with a combo box (`desktop/macos.ask_name`): the panel never takes the keyboard from the meeting app.

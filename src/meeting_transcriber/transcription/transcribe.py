@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..meetings import speakers
 from ..meetings.audio import find_track
 from ..meetings.meeting import Meeting
 from ..processing.control import Stopped
@@ -133,4 +134,5 @@ def _transcribe_meeting(meeting: Meeting, cfg: Settings, progress, ck: Checkpoin
     tmp = out.with_suffix(".md.tmp")  # the old transcript, if any, is replaced in one step, only now that everything is done
     tmp.write_text(text)
     tmp.replace(out)
+    speakers.record_lines(meeting, cfg)  # which voice each line came from, before any name is written over the "Others N"
     return out

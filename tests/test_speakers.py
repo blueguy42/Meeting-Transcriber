@@ -188,6 +188,86 @@ class ClaudesAnswer(unittest.TestCase):
         self.assertNotIn("speakers_checked", self.m.read_meta())
 
 
+class TheRecordAndTheHistory(unittest.TestCase):
+    def setUp(self):
+        self.cfg = Settings()
+        self.m = make()
+        speakers.record_lines(self.m, self.cfg)  # as transcribing does
+
+    def spoken_by(self):
+        return [s for _t, s, _x in speakers.lines(self.m)]
+
+    def test_two_speakers_given_one_name_can_be_told_apart_and_taken_apart_again(self):
+        speakers.rename(self.m, self.cfg, "Others 1", "Budi")
+        speakers.rename(self.m, self.cfg, "Others 3", "Budi")  # merged: three lines now say Budi
+        self.assertEqual(self.spoken_by(), ["Me", "Budi", "Budi", "Others 2", "Budi"])
+        self.assertEqual([x["at"] for x in speakers.samples(self.m, self.cfg, "Others 3")], ["01:20"])  # its own lines only
+        self.assertEqual({r["label"]: r["lines"] for r in speakers.rows(self.m, self.cfg)}, {"Others 1": 2, "Others 2": 1, "Others 3": 1})
+        speakers.rename(self.m, self.cfg, "Others 3", "Rina")  # and apart again
+        self.assertEqual(self.spoken_by(), ["Me", "Budi", "Budi", "Others 2", "Rina"])
+        speakers.rename(self.m, self.cfg, "Others 1", "")
+        self.assertEqual(self.spoken_by(), ["Me", "Others 1", "Others 1", "Others 2", "Rina"])
+
+    def test_a_meeting_from_before_the_record_gets_one_before_its_names_first_change(self):
+        m = make()
+        self.assertFalse(m.speaker_lines_file.exists())
+        speakers.rename(m, self.cfg, "Others 1", "Budi")
+        speakers.rename(m, self.cfg, "Others 3", "Budi")
+        speakers.rename(m, self.cfg, "Others 3", "")
+        self.assertEqual([s for _t, s, _x in speakers.lines(m)], ["Me", "Budi", "Budi", "Others 2", "Others 3"])
+
+    def test_without_a_record_lines_that_cannot_be_placed_are_left_alone(self):
+        m = make(TRANSCRIPT.replace("Others 1:", "Budi:").replace("Others 3:", "Budi:"),
+                 speakers={"Others 1": {"name": "Budi", "by": "user"}, "Others 3": {"name": "Budi", "by": "user"}})
+        speakers.rename(m, self.cfg, "Others 3", "Rina")  # which of the "Budi" lines were Others 3 is no longer known
+        self.assertNotIn("] Rina:", m.transcript_file.read_text())
+        self.assertIn("] Budi: Can I add", m.transcript_file.read_text())
+
+    def test_every_change_of_a_name_is_in_the_history(self):
+        speakers.rename(self.m, self.cfg, "Others 1", "Budi")
+        speakers.rename(self.m, self.cfg, "Others 1", "Bimo")
+        speakers.rename(self.m, self.cfg, "Others 1", "Bimo")  # nothing changes: nothing to say
+        got = [(e["label"], e["from"], e["to"], e["by"]) for e in speakers.history(self.m) if e["event"] == "name"]
+        self.assertEqual(got, [("Others 1", "Others 1", "Budi", "user"), ("Others 1", "Budi", "Bimo", "user")])
+
+    def test_claudes_answer_is_kept_with_all_its_proof_and_why_a_name_was_not_used(self):
+        reply = json.dumps({"speakers": [
+            {"label": "Others 1", "name": "Budi", "evidence": ["Budi here, I'll cover the budget", "this was never said by anyone"]},
+            {"label": "Others 3", "name": "Andi", "evidence": ["Andi will take it from here"]}], "people": ["Budi"]})
+        done = mock.Mock(returncode=0, stdout=reply, stderr="")
+        with mock.patch.object(name_speakers.config, "find_claude", return_value="/bin/claude"), mock.patch.object(name_speakers, "_run_claude", return_value=done):
+            name_speakers.name_speakers(self.m, self.cfg)
+        event = next(e for e in speakers.history(self.m) if e["event"] == "claude")
+        self.assertEqual([(p["name"], p["found"], p["at"]) for p in event["proofs"]], [("Budi", True, "00:06"), ("Budi", False, None), ("Andi", False, None)])
+        self.assertEqual(list(event["accepted"]), ["Others 1"])
+        self.assertEqual([(r["label"], r["why"]) for r in event["rejected"]], [("Others 3", "none of the proof is in the transcript")])
+        self.assertEqual(event["reply"], reply)
+
+    def test_a_failure_of_claude_is_in_the_history_too(self):
+        failed = mock.Mock(returncode=1, stdout="", stderr="not signed in")
+        with mock.patch.object(name_speakers.config, "find_claude", return_value="/bin/claude"), mock.patch.object(name_speakers, "_run_claude", return_value=failed):
+            with self.assertRaises(RuntimeError):
+                name_speakers.name_speakers(self.m, self.cfg)
+        self.assertEqual(speakers.history(self.m)[-1]["error"], "not signed in")
+
+    def test_transcribing_again_starts_a_new_record_and_says_which_names_went(self):
+        speakers.set_names(self.m, self.cfg, {"Others 1": {"name": "Budi", "by": "claude"}})
+        speakers.rename(self.m, self.cfg, "Others 3", "Rina")
+        self.m.new_transcript_file.write_text(TRANSCRIPT)
+        speakers.record_lines(self.m, self.cfg)
+        speakers.apply_saved(self.m, self.cfg)
+        self.assertEqual(self.spoken_by(), ["Me", "Others 1", "Others 1", "Others 2", "Rina"])
+        kinds = {e["event"]: e["names"] for e in speakers.history(self.m) if e["event"] in ("kept", "dropped")}
+        self.assertEqual(kinds, {"kept": {"Others 3": "Rina"}, "dropped": {"Others 1": "Budi"}})
+
+    def test_a_damaged_record_or_history_never_gets_in_the_way(self):
+        self.m.speaker_lines_file.write_text("{broken")
+        self.m.speakers_log_file.write_text("not json")
+        speakers.rename(self.m, self.cfg, "Others 1", "Budi")
+        self.assertEqual(self.spoken_by(), ["Me", "Budi", "Budi", "Others 2", "Others 3"])
+        self.assertEqual(speakers.history(self.m)[-1]["to"], "Budi")
+
+
 class PipelineStep(unittest.TestCase):
     def setUp(self):
         self.cfg = Settings()

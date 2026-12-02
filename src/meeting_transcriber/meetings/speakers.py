@@ -6,13 +6,18 @@ much they talk). A name for one is kept in meta.json under "speakers":
     "speakers": {"Others 1": {"name": "Budi", "by": "claude", "evidence": "Budi here, I'll cover the budget", "at": "00:06"},
                  "Others 3": {"name": "Rina", "by": "user"}}
 
-and transcript.md is written with the names. "by" says who chose it: Claude (from the transcript) or the user, whose choice a later
+and transcript.md is written with the names. Two files keep what that rewriting would otherwise lose: speakers.lines.json remembers the raw
+label of every line of the other people (so two speakers given one name stay two, and a name can be taken back), and speakers.log.json is
+the history: every answer of Claude's with all the proof it offered (used or not), and every change of a name. "by" says who chose it: Claude (from the transcript) or the user, whose choice a later
 run never changes. A raw label with no entry is simply not named yet. meta.json also remembers "speakers_checked" (Claude looked) and
 "summary_stale" (the names changed after the summary was written).
 """
 
+import hashlib
+import json
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 
 from ..settings.model import Settings
@@ -22,6 +27,7 @@ LINE = re.compile(r"^\[(\d+):(\d\d):(\d\d)\] ([^:\n]+): (.*)$")
 SAMPLE_SECONDS = 6.0  # how much of a voice one sample plays
 SAMPLES = 3  # how many samples a speaker offers
 MAX_NAME = 40
+MAX_EVENTS = 300  # the history keeps this many entries per meeting
 
 
 def _raw_pattern(cfg: Settings) -> re.Pattern:
@@ -57,6 +63,7 @@ def raw_labels(meeting: Meeting, cfg: Settings) -> list[str]:
     seen = {s for _, s, _ in lines(meeting)}
     pattern = _raw_pattern(cfg)
     out = [s for s in seen if pattern.match(s)] + [raw for raw, e in names.items() if e.get("name") in seen]
+    out += [raw for raw in line_labels(meeting, cfg) if raw]
     return sorted(dict.fromkeys(out), key=lambda s: (int(re.search(r"\d+$", s).group()) if re.search(r"\d+$", s) else 0, s))
 
 
@@ -64,14 +71,90 @@ def shown_name(names: dict, raw: str) -> str:
     return (names.get(raw) or {}).get("name") or raw
 
 
-def _rewrite(meeting: Meeting, change: dict[str, str]) -> None:
-    """Rename speakers in transcript.md ({shown name: new shown name}), keeping every timestamp. The file is replaced in one step."""
-    path = meeting.transcript_file
+def _write_json(path: Path, data) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+    os.replace(tmp, path)
+
+
+def _key(seconds: float, text: str) -> str:
+    """What tells one transcript line from another, whoever it is attributed to."""
+    return f"{int(seconds)}:{hashlib.sha1(text.strip().encode()).hexdigest()[:10]}"
+
+
+def _recorded(meeting: Meeting) -> dict[str, list[str]]:
+    """speakers.lines.json: {line key: [raw label, ...] in transcript order} (the same words in the same second can occur twice)."""
+    try:
+        listed = json.loads(meeting.speaker_lines_file.read_text())["lines"]
+        out: dict[str, list[str]] = {}
+        for key, raw in listed:
+            out.setdefault(key, []).append(raw)
+        return out
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def line_labels(meeting: Meeting, cfg: Settings) -> list[str | None]:
+    """The raw label of every spoken line, in order (None: your own microphone, or a line nobody can place any more). From the record; for a
+    line it does not know (a meeting from before it existed, or an edited transcript) from the line itself when that is unambiguous."""
+    record, names, pattern = _recorded(meeting), saved(meeting), _raw_pattern(cfg)
     out = []
+    for t, speaker, text in lines(meeting):
+        if speaker == cfg.my_label:
+            out.append(None)
+            continue
+        known = record.get(_key(t, text))
+        if known:
+            out.append(known.pop(0))
+            continue
+        owners = [raw for raw, e in names.items() if e.get("name") == speaker]
+        out.append(speaker if pattern.match(speaker) else owners[0] if len(owners) == 1 else None)
+    return out
+
+
+def record_lines(meeting: Meeting, cfg: Settings, labels: list[str | None] | None = None) -> None:
+    """Write speakers.lines.json. Called when a transcript has just been written (every line still carries its raw label), or with the
+    `labels` worked out for an older meeting before its names are changed for the first time."""
+    spoken = lines(meeting)
+    if labels is None:
+        pattern = _raw_pattern(cfg)
+        labels = [s if pattern.match(s) else None for _t, s, _x in spoken]
+    listed = [[_key(t, text), raw] for (t, _s, text), raw in zip(spoken, labels) if raw]
+    _write_json(meeting.speaker_lines_file, {"version": 1, "lines": listed})
+
+
+def log_event(meeting: Meeting, event: str, **data) -> None:
+    """Append to speakers.log.json. The history is worth keeping but never worth failing for."""
+    try:
+        try:
+            events = json.loads(meeting.speakers_log_file.read_text())["events"]
+        except (OSError, ValueError, KeyError, TypeError):
+            events = []
+        events.append({"time": datetime.now().isoformat(timespec="seconds"), "event": event, **data})
+        _write_json(meeting.speakers_log_file, {"events": events[-MAX_EVENTS:]})
+    except OSError:
+        pass
+
+
+def history(meeting: Meeting) -> list[dict]:
+    try:
+        return list(json.loads(meeting.speakers_log_file.read_text())["events"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def _rewrite(meeting: Meeting, labels: list[str | None], names: dict, fallback: dict[str, str]) -> None:
+    """Write each spoken line of transcript.md under the name its raw label has now (`fallback`: {old shown name: new} for a line whose
+    raw label is not known), keeping every timestamp. The file is replaced in one step."""
+    path = meeting.transcript_file
+    out, n = [], 0
     for line in path.read_text().splitlines():
         p = LINE.match(line)
-        if p and p.group(4) in change:
-            line = f"[{p.group(1)}:{p.group(2)}:{p.group(3)}] {change[p.group(4)]}: {p.group(5)}"
+        if p:
+            raw, speaker = labels[n], p.group(4)
+            n += 1
+            new = shown_name(names, raw) if raw else fallback.get(speaker, speaker)
+            line = f"[{p.group(1)}:{p.group(2)}:{p.group(3)}] {new}: {p.group(5)}"
         out.append(line)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text("\n".join(out) + "\n")
@@ -89,10 +172,14 @@ def clean_name(raw: str, cfg: Settings) -> str:
 
 def set_names(meeting: Meeting, cfg: Settings, wanted: dict[str, dict]) -> None:
     """Give raw labels their names: {raw label: {"name", "by", "evidence"?, "at"?}}. An empty name takes the label's name away again.
-    Names a user chose are not replaced by Claude's. Rewrites transcript.md, and notes that the summary is out of date."""
+    Names a user chose are not replaced by Claude's. Rewrites transcript.md, notes that the summary is out of date, and logs each change."""
     meta = meeting.read_meta()
     names = dict(meta.get("speakers") or {})
+    labels = line_labels(meeting, cfg)  # (as things stand, before any name changes)
+    if meeting.has_transcript and not meeting.speaker_lines_file.exists():
+        record_lines(meeting, cfg, labels)  # a meeting from before the record: keep what can still be told, before it gets harder
     before = {raw: shown_name(names, raw) for raw in set(wanted) | set(names)}
+    changes = []
     for raw, entry in wanted.items():
         name = clean_name(entry.get("name", ""), cfg)
         if entry.get("by") == "claude" and (names.get(raw) or {}).get("by") == "user":
@@ -101,13 +188,19 @@ def set_names(meeting: Meeting, cfg: Settings, wanted: dict[str, dict]) -> None:
             names[raw] = {**{k: v for k, v in entry.items() if k != "name"}, "name": name}
         else:
             names.pop(raw, None)
-    change = {before[raw]: shown_name(names, raw) for raw in before if before[raw] != shown_name(names, raw)}
+        if before.get(raw, raw) != shown_name(names, raw):
+            changes.append({"label": raw, "from": before.get(raw, raw), "to": shown_name(names, raw), "by": entry.get("by")})
+    change = {old: shown_name(names, raw) for raw, old in before.items() if old != shown_name(names, raw)}
+    # for lines whose voice is not known: only follow a name when everyone who carried it now carries the same new one
+    unanimous = {old: new for old, new in change.items() if {shown_name(names, r) for r, was in before.items() if was == old} == {new}}
     if change and meeting.has_transcript:
-        _rewrite(meeting, change)
+        _rewrite(meeting, labels, names, unanimous)
     meta["speakers"] = names
     if change and meeting.summaries():
         meta["summary_stale"] = True
     meeting.write_meta(meta)
+    for c in changes:
+        log_event(meeting, "name", **c)
 
 
 def rename(meeting: Meeting, cfg: Settings, raw: str, name: str) -> None:
@@ -148,9 +241,12 @@ def apply_saved(meeting: Meeting, cfg: Settings) -> None:
         meta["speakers"] = keep
         meta.pop("speakers_checked", None)
         meeting.write_meta(meta)
-    change = {raw: e["name"] for raw, e in keep.items()}
-    if change and meeting.has_transcript:
-        _rewrite(meeting, change)
+    if keep and meeting.has_transcript:
+        _rewrite(meeting, line_labels(meeting, cfg), keep, {})
+        log_event(meeting, "kept", names={raw: e["name"] for raw, e in keep.items()})
+    dropped = {raw: e.get("name") for raw, e in old.items() if raw not in keep}
+    if dropped:
+        log_event(meeting, "dropped", names=dropped, why="the meeting was transcribed again")
 
 
 def roster(meeting: Meeting, cfg: Settings) -> list[str]:
@@ -165,17 +261,22 @@ def roster(meeting: Meeting, cfg: Settings) -> list[str]:
 
 
 # ---- the rows of the processing panel
+def _lines_of(meeting: Meeting, cfg: Settings, raw: str) -> tuple[list[tuple[float, str, str]], list[bool]]:
+    """All spoken lines, and for each whether it is this speaker's: by raw label, or (where that is not known) by the name shown."""
+    names, spoken = saved(meeting), lines(meeting)
+    who = shown_name(names, raw)
+    return spoken, [label == raw if label else speaker == who for (_t, speaker, _x), label in zip(spoken, line_labels(meeting, cfg))]
+
+
 def samples(meeting: Meeting, cfg: Settings, raw: str, limit: int = SAMPLES) -> list[dict]:
     """A few places to hear a speaker: the longer lines, where nobody else starts talking within the sample.
     [{"start", "end", "text", "at"}], times in recording seconds (the system audio track starts a little later: see track_time)."""
-    names = saved(meeting)
-    who = shown_name(names, raw)
-    spoken = lines(meeting)
+    spoken, mine = _lines_of(meeting, cfg, raw)
     found = []
-    for i, (t, speaker, text) in enumerate(spoken):
-        if speaker != who:
+    for i, (t, _speaker, text) in enumerate(spoken):
+        if not mine[i]:
             continue
-        nxt = next((u for u, s, _ in spoken[i + 1:] if s != who), None)
+        nxt = next((spoken[j][0] for j in range(i + 1, len(spoken)) if not mine[j]), None)
         room = SAMPLE_SECONDS if nxt is None else min(SAMPLE_SECONDS, nxt - t)
         found.append((len(text) if room >= 2.0 else 0, t, min(room, SAMPLE_SECONDS), text))
     found.sort(key=lambda x: (-x[0], x[1]))
@@ -209,11 +310,9 @@ def audio_file(meeting: Meeting) -> Path | None:
 def rows(meeting: Meeting, cfg: Settings) -> list[dict]:
     """What the panel shows for a finished meeting: one row per other speaker (empty when the transcript has none)."""
     names = saved(meeting)
-    spoken = lines(meeting)
     out = []
     for raw in raw_labels(meeting, cfg):
-        shown = shown_name(names, raw)
         entry = names.get(raw) or {}
         out.append({"label": raw, "name": entry.get("name"), "by": entry.get("by"), "evidence": entry.get("evidence"),
-                    "lines": sum(1 for _, s, _ in spoken if s == shown), "samples": samples(meeting, cfg, raw)})
+                    "lines": sum(_lines_of(meeting, cfg, raw)[1]), "samples": samples(meeting, cfg, raw)})
     return out

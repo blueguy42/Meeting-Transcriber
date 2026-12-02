@@ -6,6 +6,7 @@ same name (unless Claude says they are one person), and the label of the user's 
 """
 
 import json
+import logging
 import os
 import re
 
@@ -15,6 +16,10 @@ from ..settings import config
 from ..settings.model import Settings
 from ..transcription.segments import title_terms
 from .summarize import _run_claude, notes_block
+
+log = logging.getLogger(__name__)
+MAX_PROOFS = 8  # proof lines taken from Claude per speaker
+MAX_REPLY = 20000  # characters of Claude's answer kept in the meeting's speaker log
 
 PROMPT = """You are given the transcript of a meeting. Lines look like `[hh:mm:ss] Speaker: text`.
 "{mine}" is the person who recorded the meeting. The other people are labelled "{others} 1", "{others} 2" and so on by a program that
@@ -28,9 +33,10 @@ on their own. If you are not sure, leave the speaker out. Never rename "{mine}".
 clearly the same person (then list them under "same").
 
 Answer with ONLY this JSON, nothing else:
-{{"speakers": [{{"label": "{others} 1", "name": "Budi", "evidence": "<a short piece copied exactly from one transcript line that proves it>"}}],
+{{"speakers": [{{"label": "{others} 1", "name": "Budi", "evidence": ["<a short piece copied exactly from a transcript line that proves it>", "<another, from another line>"]}}],
   "same": [["{others} 1", "{others} 4"]],
   "people": ["Budi", "Dina", "Rina"]}}
+"evidence" lists every line that proves the name (up to 8), the strongest first.
 "people" lists every PERSON named in the transcript, spelled as in the transcript (not products, companies, places or other terms), including people who
 are mentioned but not speaking. It may be empty.
 
@@ -50,40 +56,63 @@ def _norm(text: str) -> str:
     return re.sub(r"\W+", " ", text.lower()).strip()
 
 
-def check(reply: str, meeting: Meeting, cfg: Settings) -> dict[str, dict]:
-    """Claude's answer -> {raw label: {"name", "by": "claude", "evidence", "at"}} for the speakers that pass every check."""
+def judge(reply: str, meeting: Meeting, cfg: Settings) -> tuple[dict[str, dict], list[dict], list[dict]]:
+    """Check Claude's answer. -> (accepted: {raw label: {"name", "by": "claude", "evidence", "at"}} for the speakers that pass every check,
+    rejected: [{"label", "name", "why"}], proofs: every proof line offered, [{"label", "name", "text", "found", "at"}])."""
     match = re.search(r"\{.*\}", reply, flags=re.S)
-    if not match:
-        return {}
     try:
-        data = json.loads(match.group())
+        data = json.loads(match.group()) if match else None
     except ValueError:
-        return {}
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("speakers"), list):
+        return {}, [], []
     spoken = speakers.lines(meeting)
     labels = set(speakers.raw_labels(meeting, cfg))
     text_by_line = [(t, _norm(txt)) for t, _s, txt in spoken]
     found: dict[str, dict] = {}
-    if not isinstance(data, dict) or not isinstance(data.get("speakers"), list):
-        return {}
+    rejected, proofs = [], []
     for item in data["speakers"]:
         if not isinstance(item, dict):
             continue
-        label, name, evidence = (str(item.get(k, "")).strip() for k in ("label", "name", "evidence"))
+        label, name = (str(item.get(k, "")).strip() for k in ("label", "name"))
+        offered = item.get("evidence")
+        offered = [str(x).strip() for x in (offered if isinstance(offered, list) else [offered]) if x and str(x).strip()][:MAX_PROOFS]
+        good = []
+        for text in offered:
+            ev = _norm(text)
+            at = next((t for t, line in text_by_line if len(ev) >= 8 and ev in line), None)
+            stamp = None if at is None else f"{int(at) // 60:02d}:{int(at) % 60:02d}"
+            proofs.append({"label": label, "name": name, "text": text[:200], "found": at is not None, "at": stamp})
+            if at is not None:
+                good.append((text, stamp))
         try:
             name = speakers.clean_name(name, cfg)
-        except ValueError:
+        except ValueError as e:
+            rejected.append({"label": label, "name": name[:60], "why": str(e)})
             continue
-        ev = _norm(evidence)
-        at = next((t for t, line in text_by_line if len(ev) >= 8 and ev in line), None)
-        if label not in labels or not name or at is None:
-            continue  # unknown speaker, no name, or the proof is not in the transcript
-        found[label] = {"name": name, "by": "claude", "evidence": evidence[:120], "at": f"{int(at) // 60:02d}:{int(at) % 60:02d}"}
+        why = ("not a speaker of this transcript" if label not in labels else "no name" if not name
+               else "none of the proof is in the transcript" if not good else "")
+        if why:
+            rejected.append({"label": label, "name": name, "why": why})
+            continue
+        found[label] = {"name": name, "by": "claude", "evidence": good[0][0][:120], "at": good[0][1]}
     same = [[x for x in group if x in found] for group in (data.get("same") if isinstance(data.get("same"), list) else []) if isinstance(group, list)]
     merged = {x for group in same if len(group) > 1 and len({found[x]["name"].lower() for x in group}) == 1 for x in group}
     count: dict[str, int] = {}
     for e in found.values():
         count[e["name"].lower()] = count.get(e["name"].lower(), 0) + 1
-    return {label: e for label, e in found.items() if count[e["name"].lower()] == 1 or label in merged}  # the same name twice: neither is used
+    accepted = {}
+    for label, e in found.items():
+        if count[e["name"].lower()] == 1 or label in merged:
+            accepted[label] = e
+        else:  # the same name twice: neither is used
+            rejected.append({"label": label, "name": e["name"], "why": "the same name was proposed for another speaker"})
+    return accepted, rejected, proofs
+
+
+def check(reply: str, meeting: Meeting, cfg: Settings) -> dict[str, dict]:
+    """Only the names that pass every check (see judge)."""
+    return judge(reply, meeting, cfg)[0]
 
 
 def people(reply: str, meeting: Meeting, cfg: Settings) -> list[str]:
@@ -122,9 +151,15 @@ def name_speakers(meeting: Meeting, cfg: Settings) -> dict[str, dict]:
     env = {**os.environ, "PATH": os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin"}
     r = _run_claude(cmd, stdin, meeting.folder, env, timeout=600)
     if r.returncode != 0 or not r.stdout.strip():
-        raise RuntimeError(f"claude failed ({r.returncode}): {(r.stderr.strip() or r.stdout.strip())[:120]}")
-    named = check(r.stdout, meeting, cfg)
+        error = (r.stderr.strip() or r.stdout.strip())[:500]
+        speakers.log_event(meeting, "claude failed", code=r.returncode, error=error)
+        raise RuntimeError(f"claude failed ({r.returncode}): {error[:120]}")
+    named, rejected, proofs = judge(r.stdout, meeting, cfg)
+    mentioned = people(r.stdout, meeting, cfg)
+    speakers.log_event(meeting, "claude", model=cfg.claude_model or "default", speakers=labels, accepted=named, rejected=rejected,
+                       proofs=proofs, people=mentioned, reply=r.stdout[:MAX_REPLY])
+    log.info("Speakers of %s: Claude named %d of %d (%d proposals not used)", meeting.name, len(named), len(labels), len(rejected))
     if named:
         speakers.set_names(meeting, cfg, named)
-    speakers.mark_checked(meeting, people(r.stdout, meeting, cfg))
+    speakers.mark_checked(meeting, mentioned)
     return named
