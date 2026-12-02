@@ -147,6 +147,7 @@ record (**screenshot, notes, add documents, documents list**; greyed out until y
 | Add documents for context | The paperclip button, or **Ctrl + Option + D**. See [Adding documents](#adding-documents) |
 | See or remove the added documents | The documents button (a page with a corner) |
 | Pick how the summary is written | **⋮ → Summary style** |
+| Switch groups of names and terms on or off | **⋮ → Names and terms** |
 | Transcribe a meeting again (new model, language or names) | **⋮ → Process a meeting → Transcribe…**, then pick its folder |
 | Name or rename the speakers of a past meeting | **⋮ → Process a meeting → Name speakers…**, then pick its folder |
 | Summarize or re-summarize a past meeting | **⋮ → Process a meeting → Summarize…**, then pick its folder |
@@ -451,8 +452,9 @@ Each meeting gets its own folder inside `~/Documents/Meetings` (changeable in Se
 
 ## Settings
 
-Open **Settings…** from the ⋮ menu (or ⌘ ,). Everything is checked before it is saved. Shortcuts and the bar update
-immediately; other changes apply from the next recording.
+Open **Settings…** from the ⋮ menu (or ⌘ ,). Everything is checked before it is saved, and takes effect without a restart (from the next
+recording, transcript or summary where it concerns one). The one exception is **Start muted**, which is read when the app opens: after
+you save it, the window offers **Restart now**.
 
 ### Recording
 
@@ -462,10 +464,10 @@ immediately; other changes apply from the next recording.
 
 | Setting | What it does | Default |
 |---|---|---|
-| Meetings → Folder | Where meetings are saved | `~/Documents/Meetings` |
+| Meetings → Folder | Where meetings are saved, one folder per meeting | `~/Documents/Meetings` |
 | Meetings → Audio files | AAC (smallest, ~30 MB/hour), FLAC (lossless, ~110 MB/hour) or keep the WAV (~230 MB/hour) | AAC |
-| Microphone and system audio → When the app starts | Start with the microphone and/or system audio muted | both off |
-| Screenshots → Screen resolution | How sharp the saved area is: a share of your screen's real resolution, shown as pixel sizes for your main display | 50% |
+| When the app opens → Start muted | Start with the microphone and/or system audio muted | both off |
+| Screenshots → Size | How sharp the saved area is: a share of your screen's real resolution, shown as pixel sizes for your main display | 50% |
 | Floating bar → Screen sharing | Show the bar in screenshots and screen shares | off |
 
 ### Transcription
@@ -476,13 +478,19 @@ immediately; other changes apply from the next recording.
 
 | Setting | What it does | Default |
 |---|---|---|
-| Speech recognition → Language | Detects Indonesian or English as people speak, or forces one | automatic |
-| Speech recognition → Model | "Large v3" is the most accurate; "turbo" is about 4× faster but slightly less accurate | large v3 |
-| Speech recognition → Names and terms | Names and jargon to spell correctly, e.g. *Budi, Dina, Tokopedia*. Also given to Claude so the summary uses the same spellings | empty |
-| Speakers → Other people | Numbers the other people on the call (Others 1, Others 2…) by voice. Runs on your Mac | on |
-| Speakers → Number of people | Worked out from each meeting by default. Only set it if the app still merges or splits someone | automatic |
-| Speakers → Their names | Claude reads the transcript and names the people it finds proof for (text only; needs Claude Code) | on |
-| Labels → You / People not named yet | How lines are tagged: your own microphone (put your name here if you like) and speakers whose name is not known yet ("Others 1"…). Must differ | Me / Others |
+| Speech → Language | Detects Indonesian or English as people speak, or forces one | automatic |
+| Speech → Quality | "Best" (Large v3) is the most accurate; "Faster" (turbo) is about 4× faster but slightly less accurate | best |
+| Names and terms | Words to spell correctly, in groups (see below) | none |
+| Speakers → Other people | Tells the other people apart by voice (Others 1, Others 2…). Runs on your Mac | on |
+| Speakers → Names | Claude reads the transcript and names the people it finds proof for (text only; needs Claude Code) | on |
+| Speakers → How many | Worked out from each meeting. Only set it if the app still merges or splits someone | automatic |
+| Labels → You · unknown | How lines are tagged: your own microphone (put your name here if you like) and speakers whose name is not known yet. Must differ | Me / Others |
+
+**Names and terms** are the people, products and jargon you want spelled right. Make a group for each team, client or project
+(**+ New group**), add its words, and tick the groups that fit your meetings. You can also tick them from the bar with **⋮ → Names and
+terms**. The ticked words go to the speech model and to Claude. The speech model only takes a short hint (about 600 characters); if
+you tick more than fits, the window says how many words it cannot use (Claude still gets them all). A list from an earlier version
+appears as a group called *My words*.
 
 ### Summaries
 
@@ -492,13 +500,14 @@ immediately; other changes apply from the next recording.
 
 | Setting | What it does | Default |
 |---|---|---|
-| After a recording → Summary | Summarize automatically with Claude. If off, the app only transcribes | on |
-| After a recording → Word document | Also save each summary as `.docx` | on |
-| After a recording → Meeting notes | Send the notes you took to Claude with the transcript | on |
-| After a recording → Documents | Give Claude the documents you added (a list with previews; it opens the ones that matter) | on |
-| After a recording → Reading images | Whether the file chooser's *Read text in images (OCR)* box starts ticked | on |
-| Style → Default style | The style used for summaries | default |
-| Claude → CLI and model | Leave empty to find Claude Code and use your usual model | empty |
+| Summary → After recording | Summarize automatically with Claude. If off, the app only transcribes | on |
+| Summary → Style | The style used for summaries | default |
+| Summary → Word file | Also save each summary as `.docx` | on |
+| What Claude reads → My meeting notes | Send the notes you took to Claude with the transcript (the transcript and screenshots are always sent) | on |
+| What Claude reads → Documents I add | Give Claude the documents you added (a list with previews; it opens the ones that matter) | on |
+| What Claude reads → Read text inside images | Whether the file chooser's *Read text in images (OCR)* box starts ticked | on |
+| Claude → Model | Claude Code's default (shown by name), `fable`, `opus`, `sonnet`, `haiku`, the other names Claude Code accepts, or a full model name. Claude Code cannot list what your plan includes; a model it refuses shows up as a failed summary | default |
+| Claude → Claude Code | Where the `claude` command is. Found automatically; **Choose another…** to point at a different one | automatic |
 
 ### Summary styles and Shortcuts
 
@@ -780,7 +789,7 @@ All keys of `config.toml` (the Settings window edits the same file in place):
 | `model` | `mlx-community/whisper-large-v3-mlx` | `…-large-v3-turbo` is ~4× faster, slightly less accurate |
 | `language` | `"auto"` | per-burst detection, or force `"id"` / `"en"` |
 | `allowed_languages` | `["id", "en"]` | languages auto-detection may pick (config file only) |
-| `vocabulary` | `[]` | names/terms to spell correctly (in the transcript and in the summary) |
+| `word_groups` | `[]` | names/terms to spell correctly (in the transcript and in the summary), in groups: `[{name = "Team", on = true, words = ["Budi"]}]`. An older `vocabulary = [...]` list is read as one ticked group and replaced when settings are saved |
 | `diarize`, `diarize_speakers` | `true`, `0` | tell the other people apart; `0` = work out how many, or a number up to 12 |
 | `my_label`, `others_label` | `Me`, `Others` | speaker names in the transcript; must differ |
 | `compress_audio` | `"aac"` | `"flac"` or `"off"` |

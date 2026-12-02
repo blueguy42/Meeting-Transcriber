@@ -66,3 +66,22 @@
   dialog h3 { margin: 0 0 6px; font-size: 14px; }
   dialog p { margin: 0 0 12px; color: var(--muted); white-space: pre-wrap; }
   dialog .actions { justify-content: flex-end; margin-top: 12px; }
+  /* names and terms: groups of words */
+  .intro { margin: 2px 0 8px; }
+  .grp { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; }
+  .grp .gh { display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
+  .grp .gh button { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; background: none; border: 0; padding: 0; font: inherit; color: var(--text); text-align: left; cursor: pointer; }
+  .grp .gh b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .grp .gh .n { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .grp .gb { padding: 0 10px 10px 34px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; border: 1px solid var(--line); border-radius: 6px; padding: 6px; background: var(--field); }
+  .ch { display: inline-flex; align-items: center; gap: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 0 4px 0 9px; font-size: 12px; }
+  .ch button { background: none; border: 0; padding: 0 3px; color: var(--muted); font: inherit; cursor: pointer; }
+  .chips input[type=text] { flex: 1; min-width: 110px; width: auto; border: 0; background: transparent; padding: 1px 4px; }
+  .grp .actions { margin-top: 8px; }
+  .warn { margin-top: 8px; font-size: 12px; border-radius: 8px; padding: 8px 10px; background: rgba(255, 179, 64, .18); color: var(--text); }
+  .check.sub { margin-left: 24px; }
+  .note { font-size: 12px; color: var(--muted); margin: 0 4px 10px; }
+  #claudeState { flex: 1; min-width: 0; padding-top: 5px; }
+  #claudeState.ok { color: var(--ok); } #claudeState.err { color: var(--danger); }
+  #claude_model_other { margin-top: 6px; }

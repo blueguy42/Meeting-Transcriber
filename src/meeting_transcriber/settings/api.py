@@ -4,11 +4,13 @@ The window sends untrusted-ish JSON (it is our own page, but input is validated 
 keys are accepted, with type and range checks, and prompt names/paths cannot escape the prompts folder.
 """
 
+import json
 import os
 import re
 import shutil
 from pathlib import Path
 
+from ..transcription.prompt import PROMPT_ROOM
 from . import config
 from .model import Settings
 
@@ -18,10 +20,16 @@ MODIFIER = r"<(?:ctrl|alt|shift|cmd)>"
 HOTKEYS = ("hotkey_record", "hotkey_screenshot", "hotkey_notes", "hotkey_documents", "hotkey_mute_mic", "hotkey_mute_system")  # global: must all differ
 HOTKEY = re.compile(rf"^(?:{MODIFIER}\+)+(?:[a-z0-9]|<f(?:[1-9]|1[0-9]|20)>)$")
 MAX_PROMPT_CHARS = 20_000
+MAX_GROUPS, MAX_WORDS = 30, 200  # word groups, and words in one group
+# every model name Claude Code documents for --model (besides full model names); Claude Code has no way to list what your plan includes
+CLAUDE_MODELS = [("fable", "Fable · most capable"), ("opus", "Opus · complex work"), ("sonnet", "Sonnet · everyday"), ("haiku", "Haiku · fastest")]
+CLAUDE_MORE_MODELS = [("best", "best · same as Opus"), ("opus[1m]", "opus[1m] · Opus, long context"), ("sonnet[1m]", "sonnet[1m] · Sonnet, long context"),
+                      ("opusplan", "opusplan · acts as Sonnet here")]
+RESTART_ONLY = ("start_muted_mic", "start_muted_system")  # read when the app opens; everything else applies without a restart
 
 # keys the window may read/write
 EDITABLE = [
-    "language", "model", "vocabulary", "my_label", "others_label", "compress_audio", "export_docx",
+    "language", "model", "word_groups", "my_label", "others_label", "compress_audio", "export_docx",
     "auto_summarize", "default_prompt", "hotkey_record", "hotkey_screenshot",
     "hotkey_mute_mic", "hotkey_mute_system", "hotkey_notes", "hotkey_notes_time", "use_notes", "hotkey_documents", "use_documents", "documents_ocr", "start_muted_mic", "start_muted_system", "diarize", "diarize_speakers", "name_speakers", "meetings_dir",
     "screenshot_scale", "claude_path", "claude_model", "overlay_in_captures",
@@ -56,6 +64,17 @@ def screen_pixels() -> list[int] | None:
         return None
 
 
+def claude_default() -> str:
+    """The model Claude Code uses when none is asked for, if you set one (its user settings, or ANTHROPIC_MODEL); "" = its own choice."""
+    named = os.environ.get("ANTHROPIC_MODEL", "")
+    if not named:
+        try:
+            named = json.loads((Path.home() / ".claude" / "settings.json").read_text()).get("model") or ""
+        except (OSError, ValueError, AttributeError):
+            named = ""
+    return named if isinstance(named, str) else ""
+
+
 def snapshot() -> dict:
     cfg = config.load()
     builtin = builtin_prompts()
@@ -69,6 +88,10 @@ def snapshot() -> dict:
         "prompts": prompts,
         "screen_px": screen_pixels(),
         "claude_found": config.find_claude(cfg) or "",
+        "claude_default": claude_default(),
+        "claude_models": CLAUDE_MODELS,
+        "claude_more_models": CLAUDE_MORE_MODELS,
+        "speech_room": PROMPT_ROOM,
     }
 
 
@@ -96,10 +119,8 @@ def _check(key: str, v):
         if not re.fullmatch(r"[\w.\-]+/[\w.\-]+", v) and not Path(v).expanduser().exists():
             raise ValueError("model must look like owner/name (a Hugging Face repo) or be a folder.")
         return v
-    if key == "vocabulary":
-        if not isinstance(v, list) or len(v) > 200 or not all(isinstance(x, str) and 0 < len(x.strip()) <= 60 and "\n" not in x for x in v):
-            raise ValueError("vocabulary: a list of up to 200 short words or names.")
-        return [x.strip() for x in v]
+    if key == "word_groups":
+        return _word_groups(v)
     if key in ("my_label", "others_label"):
         return text(30)
     if key in HOTKEYS or key == "hotkey_notes_time":
@@ -132,6 +153,26 @@ def _check(key: str, v):
     if key == "claude_model":
         return text(60, allow_empty=True)
     raise ValueError(f"Unknown setting: {key}")
+
+
+def _word_groups(v) -> list[dict]:
+    if not isinstance(v, list) or len(v) > MAX_GROUPS:
+        raise ValueError(f"Names and terms: at most {MAX_GROUPS} groups.")
+    out, seen = [], set()
+    for g in v:
+        if not isinstance(g, dict) or not isinstance(g.get("on"), bool) or not isinstance(g.get("words"), list):
+            raise ValueError("Names and terms: a group needs a name, whether it is ticked, and its words.")
+        name = g.get("name", "").strip() if isinstance(g.get("name"), str) else ""
+        if not name or len(name) > 40 or "\n" in name:
+            raise ValueError("A group's name is 1 to 40 characters.")
+        if name.lower() in seen:
+            raise ValueError(f"There are two groups called “{name}”.")
+        seen.add(name.lower())
+        words = g["words"]
+        if len(words) > MAX_WORDS or not all(isinstance(x, str) and 0 < len(x.strip()) <= 60 and "\n" not in x for x in words):
+            raise ValueError(f"“{name}”: up to {MAX_WORDS} short words or names.")
+        out.append({"name": name, "on": g["on"], "words": list(dict.fromkeys(x.strip() for x in words))})
+    return out
 
 
 def save_values(values: dict) -> dict:

@@ -8,6 +8,7 @@ from ..processing.control import Stopped
 from ..settings.model import Settings
 from .analysis import FPS, FRAME, SR, voiced_fraction
 from .checkpoint import Checkpoint
+from .prompt import vocabulary_prompt
 
 
 SHORT_REGION_S = 4.0  # too short to detect the language reliably: reuse the track's last language
@@ -24,24 +25,12 @@ PHANTOM = re.compile(
 LEADING_HAI = re.compile(r"^hai[,.]?\s+", re.I)  # weak Indonesian bursts often get a spurious "Hai" in front
 
 
-def _prompt(vocab: list[str]) -> str | None:
-    """A natural code-switched sentence primes Whisper better than a bare list, and keeps its style."""
-    if not vocab:
-        return None
-    terms = ""
-    for v in vocab:
-        if len(terms) + len(v) > 600:  # Whisper's prompt window is ~224 tokens
-            break
-        terms += (", " if terms else "") + v
-    return f"Diskusi tim dalam bahasa Indonesia dan English. Nama dan istilah: {terms}."
-
-
 def _run(mlx_whisper, audio, cfg, language):
     return mlx_whisper.transcribe(
         audio,
         path_or_hf_repo=cfg.model,
         language=language,
-        initial_prompt=_prompt(cfg.vocabulary),
+        initial_prompt=vocabulary_prompt(cfg.vocabulary),
         condition_on_previous_text=False,
         verbose=None,
     )

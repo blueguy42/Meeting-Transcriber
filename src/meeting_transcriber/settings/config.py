@@ -63,6 +63,8 @@ def _literal(value) -> str:
         return repr(value)
     if isinstance(value, (list, tuple)):
         return "[" + ", ".join(_literal(v) for v in value) + "]"
+    if isinstance(value, dict):  # an inline table (keys are our own plain words)
+        return "{" + ", ".join(f"{k} = {_literal(v)}" for k, v in value.items()) + "}"
     return json.dumps(str(value), ensure_ascii=False)  # a valid TOML basic string
 
 
@@ -71,10 +73,27 @@ def set_values(updates: dict) -> None:
     survive. A key's existing line (active or commented-out) is reused, else the key is added."""
     path = settings_dir() / "config.toml"
     lines = path.read_text().splitlines() if path.exists() else []
+    if "word_groups" in updates:
+        _drop(lines, "vocabulary")  # the plain list from before the groups: its words are in them now
     for key, value in updates.items():
         _set_line(lines, key, _literal(value))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n")
+
+
+def _drop(lines: list[str], key: str) -> None:
+    """Remove an active `key = ...` setting, also one written over several lines."""
+    at = next((i for i, line in enumerate(lines) if re.match(rf"\s*{re.escape(key)}\s*=", line)), None)
+    if at is None:
+        return
+    end = at
+    while end < len(lines):  # until what was written so far is a complete value
+        try:
+            tomllib.loads("\n".join(lines[at : end + 1]))
+            break
+        except tomllib.TOMLDecodeError:
+            end += 1
+    del lines[at : end + 1]
 
 
 def _set_line(lines: list[str], key: str, literal: str) -> None:

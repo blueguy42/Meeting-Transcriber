@@ -1,11 +1,12 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const FIELDS = ["language", "model", "compress_audio", "default_prompt", "my_label", "others_label",
-                "meetings_dir", "claude_path", "claude_model"];
+                "meetings_dir", "claude_path"];
 const CHECKS = ["auto_summarize", "export_docx", "start_muted_mic", "start_muted_system", "diarize", "name_speakers", "overlay_in_captures", "use_notes", "use_documents", "documents_ocr"];
 for (let n = 1; n <= 12; n++) $("diarize_speakers").add(new Option(n === 1 ? "1 other person" : n + " other people", String(n)));
 const syncDiarize = () => { $("diarize_speakers").disabled = !$("diarize").checked; $("name_speakers").disabled = !$("diarize").checked; };
 $("diarize").addEventListener("change", syncDiarize);
+
 let state = null;            // last snapshot from the app
 let currentPrompt = null;
 const drafts = {};           // unsaved prompt edits, by name
@@ -79,8 +80,98 @@ for (const id of HOTKEYS) {
   });
 }
 
+// ---- names and terms: groups of words you can tick
+let groups = [], openGroup = -1;
+const parseWords = (text) => text.split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+function addWords(i, text) {
+  const words = parseWords(text);
+  if (words.length) groups[i].words = [...new Set([...groups[i].words, ...words])];
+  return words.length > 0;
+}
+function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
+function renderGroups(focusInput = false) {
+  const box = $("groups"); box.innerHTML = "";
+  groups.forEach((g, i) => {
+    const open = i === openGroup, n = g.words.length;
+    const tick = el("input", { type: "checkbox", checked: g.on, ariaLabel: "Use " + g.name });
+    tick.addEventListener("change", () => { g.on = tick.checked; renderRoom(); });
+    const title = el("button", { type: "button", ariaExpanded: String(open) }, el("b", { textContent: g.name }), el("span", { className: "n", textContent: n + (n === 1 ? " word " : " words ") + (open ? "▾" : "▸") }));
+    title.addEventListener("click", () => { openGroup = open ? -1 : i; renderGroups(); });
+    const card = el("div", { className: "grp" }, el("div", { className: "gh" }, tick, title));
+    if (open) {
+      const chips = el("div", { className: "chips" });
+      g.words.forEach((w, k) => {
+        const x = el("button", { type: "button", textContent: "×", ariaLabel: "Remove " + w });
+        x.addEventListener("click", () => { g.words.splice(k, 1); renderGroups(); });
+        chips.append(el("span", { className: "ch" }, w, x));
+      });
+      const input = el("input", { type: "text", id: "addWord", placeholder: "Add a word…", ariaLabel: "Add a word to " + g.name });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); if (addWords(i, input.value)) renderGroups(true); } });
+      input.addEventListener("paste", (e) => { const t = e.clipboardData.getData("text"); if (/[,\n]/.test(t)) { e.preventDefault(); if (addWords(i, input.value + t)) renderGroups(true); } });
+      input.addEventListener("change", () => { if (addWords(i, input.value)) renderGroups(); });
+      chips.append(input);
+      const rename = el("button", { type: "button", className: "btn", textContent: "Rename…" }), remove = el("button", { type: "button", className: "btn danger", textContent: "Delete…" });
+      rename.addEventListener("click", async () => {
+        const name = ((await ask({ title: `Rename “${g.name}”`, ok: "Rename", input: g.name })) || "").trim();
+        if (!name || name === g.name) return;
+        if (taken(name, i)) { say(`There is already a group called “${name}”.`, "err"); return; }
+        g.name = name; renderGroups();
+      });
+      remove.addEventListener("click", async () => {
+        if (!(await ask({ title: `Delete the group “${g.name}”?`, body: "Its words are removed when you save.", ok: "Delete", danger: true }))) return;
+        groups.splice(i, 1); openGroup = -1; renderGroups();
+      });
+      card.append(el("div", { className: "gb" }, chips, el("div", { className: "actions" }, rename, remove)));
+    }
+    box.append(card);
+  });
+  renderRoom();
+  if (focusInput) $("addWord")?.focus();
+}
+const taken = (name, but = -1) => groups.some((g, i) => i !== but && g.name.toLowerCase() === name.toLowerCase());
+function renderRoom() {  // the speech model takes only a short hint: say so only when the ticked words do not fit
+  const words = [...new Set(groups.filter((g) => g.on).flatMap((g) => g.words))];
+  let used = 0, left = 0;
+  for (let i = 0; i < words.length; i++) { if (used + words[i].length > (state?.speech_room ?? 600)) { left = words.length - i; break; } used += words[i].length + (i ? 2 : 0); }
+  $("tooMany").hidden = !left;
+  $("tooMany").textContent = left ? `Too many words ticked: the last ${left} won’t help speech recognition. Claude still gets all of them.` : "";
+}
+$("newGroup").addEventListener("click", async () => {
+  const name = ((await ask({ title: "New group", body: "For example a team, a client or a project.", ok: "Create", input: "" })) || "").trim();
+  if (!name) return;
+  if (taken(name)) { say(`There is already a group called “${name}”.`, "err"); return; }
+  groups.push({ name, on: true, words: [] }); openGroup = groups.length - 1; renderGroups(true);
+});
+
+// ---- Claude: which model, and where Claude Code is
+const OTHER = "__other";
+function fillModels(snap) {
+  const sel = $("claude_model"), value = snap.values.claude_model || "", d = snap.claude_default || "";
+  sel.innerHTML = "";
+  sel.add(new Option("Claude Code default" + (d ? " (" + d.charAt(0).toUpperCase() + d.slice(1) + ")" : "") + (d ? "" : " (its own choice)"), ""));
+  for (const [v, label] of snap.claude_models) sel.add(new Option(label, v));
+  const more = el("optgroup", { label: "More names" });
+  for (const [v, label] of snap.claude_more_models) more.append(new Option(label, v));
+  sel.append(more);
+  sel.add(new Option("Other…", OTHER));
+  const known = [...sel.options].some((o) => o.value === value);
+  sel.value = known ? value : OTHER;
+  $("claude_model_other").value = known ? "" : value;
+  syncModel();
+}
+const syncModel = () => { $("claude_model_other").hidden = $("claude_model").value !== OTHER; };
+$("claude_model").addEventListener("change", () => { syncModel(); if ($("claude_model").value === OTHER) $("claude_model_other").focus(); });
+function showClaude() {
+  const own = $("claude_path").value, path = own || state.claude_found, ok = !!path;
+  $("claudeState").textContent = ok ? (own && own !== state.values.claude_path ? "Chosen · save to use it" : "✓ Found") : "✗ Not found";
+  $("claudeState").className = ok ? "ok" : "err";
+  $("claudeFound").textContent = ok ? path + " · uses your Claude subscription." : "Install Claude Code, or choose where it is.";
+  $("claudeAuto").hidden = !own;
+}
+$("chooseClaude").addEventListener("click", () => run(async () => { const p = await call("choose_file"); if (p) { $("claude_path").value = p; showClaude(); } }));
+$("claudeAuto").addEventListener("click", () => { $("claude_path").value = ""; showClaude(); say("Save to let the app find Claude Code itself."); });
+
 // ---- general settings
-function parseVocab(text) { return text.split(/[\n,]/).map((s) => s.trim()).filter(Boolean); }
 function fill(values) {
   for (const k of FIELDS) {
     const el = $(k);
@@ -92,7 +183,9 @@ function fill(values) {
   for (const k of CHECKS) $(k).checked = !!values[k];
   $("diarize_speakers").value = String(values.diarize_speakers ?? 0);
   syncDiarize();
-  $("vocabulary").value = values.vocabulary.join(", ");
+  groups = values.word_groups.map((g) => ({ ...g, words: [...g.words] }));
+  if (openGroup >= groups.length) openGroup = -1;
+  renderGroups();
   const scale = $("screenshot_scale"), px = state.screen_px;
   scale.innerHTML = "";
   for (const p of [...new Set([100, 75, 50, 33, 25, values.screenshot_scale])].sort((a, b) => b - a)) {
@@ -109,7 +202,10 @@ function collect() {
   const v = {};
   for (const k of FIELDS) v[k] = $(k).value;
   for (const k of CHECKS) v[k] = $(k).checked;
-  v.vocabulary = parseVocab($("vocabulary").value);
+  const pending = $("addWord");
+  if (pending && openGroup >= 0) addWords(openGroup, pending.value);  // a word typed but not yet entered counts
+  v.word_groups = groups;
+  v.claude_model = $("claude_model").value === OTHER ? $("claude_model_other").value.trim() : $("claude_model").value;
   v.diarize_speakers = Number($("diarize_speakers").value);
   v.screenshot_scale = Number(document.querySelector('input[name="screenshot_scale"]:checked')?.value);
   for (const k of HOTKEYS) v[k] = $(k).dataset.spec;
@@ -120,12 +216,17 @@ function render(snap) {
   const sel = $("default_prompt"); sel.innerHTML = "";
   for (const p of snap.prompts) sel.add(new Option(p.name, p.name));
   fill(snap.values);
-  $("claudeFound").textContent = snap.claude_found ? "Detected: " + snap.claude_found : "Claude CLI not found - install it or set the path.";
+  fillModels(snap);
+  showClaude();
+  $("restart").hidden = !snap.restart_needed;
   renderPrompts();
 }
 $("save").addEventListener("click", () => run(async () => {
-  render(await call("save_values", { values: collect() }));
-}, "Saved. Shortcuts and the floating bar are updated; other changes apply from the next recording."));
+  const snap = await call("save_values", { values: collect() });
+  render(snap);
+  say(snap.restart_needed ? "Saved. Restart to apply “Start muted”." : "Saved.", "ok");
+}));
+$("restart").addEventListener("click", () => run(() => call("restart")));
 $("choose").addEventListener("click", () => run(async () => { const p = await call("choose_folder"); if (p) $("meetings_dir").value = p; }));
 $("openDir").addEventListener("click", () => run(() => call("open_folder", { path: $("meetings_dir").value })));
 $("resetAll").addEventListener("click", async () => {

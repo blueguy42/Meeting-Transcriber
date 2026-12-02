@@ -8,6 +8,14 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 
+FIRST_GROUP = "My words"  # what a plain list of words from before the groups is called
+
+
+def ticked_words(groups: list) -> list[str]:
+    """The words of the groups that are switched on, in order, each once."""
+    return list(dict.fromkeys(w for g in groups if isinstance(g, dict) and g.get("on") for w in g.get("words", []) if w))
+
+
 @dataclass
 class Settings:
     meetings_dir: Path = Path("~/Documents/Meetings")  # where meetings are saved (a leading ~ is the home folder)
@@ -16,7 +24,10 @@ class Settings:
     # "auto" detects Indonesian/English per ~60 s chunk (good for code-switching). Or force "id" / "en".
     language: str = "auto"
     allowed_languages: list = field(default_factory=lambda: ["id", "en"])
-    # Names/terms Whisper should spell right, e.g. ["Budi", "Dina", "Tokopedia"].
+    # Names/terms Whisper should spell right, in groups you can switch on and off:
+    # [{"name": "Research team", "on": True, "words": ["Budi", "Dina"]}]. `vocabulary` is what is in use: the words of the ticked
+    # groups (older config files list `vocabulary` itself, which then becomes one ticked group).
+    word_groups: list = field(default_factory=list)
     vocabulary: list = field(default_factory=list)
     # Tell the other people in a meeting apart ("Others 1", "Others 2"...). 0 = work out how many; or a number.
     diarize: bool = True
@@ -66,7 +77,12 @@ class Settings:
         unknown = sorted(set(data) - known)
         if unknown:
             log.warning("config.toml has settings this version does not know: %s", ", ".join(unknown))
-        return cls(**{k: v for k, v in data.items() if k in known})
+        values = {k: v for k, v in data.items() if k in known}
+        if "word_groups" in values:
+            values["vocabulary"] = ticked_words(values["word_groups"])
+        elif values.get("vocabulary"):
+            values["word_groups"] = [{"name": FIRST_GROUP, "on": True, "words": list(values["vocabulary"])}]
+        return cls(**values)
 
     def replace(self, **changes) -> "Settings":
         """A copy with some settings changed."""

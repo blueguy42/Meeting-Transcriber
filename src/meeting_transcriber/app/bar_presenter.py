@@ -130,6 +130,8 @@ class BarPresenter:
         warn = [{"id": "perm", "label": label}, {"divider": True}] if self.app.permissions.missing else []
         return warn + [
             {"id": "style", "label": "Summary style", "sub": styles},
+            *([{"id": "words", "label": "Names and terms", "sub": [{"id": f"words:{i}", "label": g.get("name", ""), "checked": bool(g.get("on"))}
+                                                                  for i, g in enumerate(self.app.cfg.word_groups)]}] if self.app.cfg.word_groups else []),
             {"id": "process", "label": "Process a meeting", "sub": [  # the steps in their order
                 {"id": "transcribe", "label": "Transcribe…"},
                 {"id": "speakers", "label": "Name speakers…"},
@@ -141,7 +143,9 @@ class BarPresenter:
         ]
 
     def overlay_menu_click(self, item_id):
-        if item_id.startswith("style:"):
+        if item_id.startswith("words:"):
+            self.app.toggle_word_group(int(item_id[len("words:"):]))
+        elif item_id.startswith("style:"):
             self.app.choose_prompt(item_id[len("style:"):])
         elif item_id == "perm":
             self.app.permissions.fix()

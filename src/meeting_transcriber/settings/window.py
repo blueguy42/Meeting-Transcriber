@@ -65,8 +65,10 @@ def install_edit_menu() -> None:
 
 
 class SettingsWindow:
-    def __init__(self, on_change=lambda: None):
+    def __init__(self, on_change=lambda: None, needs_restart=lambda values: False, restart=lambda: None):
         self.on_change = on_change
+        self.needs_restart = needs_restart
+        self.restart = restart
         self.window = None
         self.web = None
 
@@ -109,8 +111,15 @@ class SettingsWindow:
                 result = api.OPS[op](args)
                 if op in api.CHANGES:
                     self.on_change()
+                if isinstance(result, dict) and "values" in result:
+                    result["restart_needed"] = self.needs_restart(result["values"])
             elif op == "choose_folder":
                 result = self._choose_folder()
+            elif op == "choose_file":
+                result = self._choose_file()
+            elif op == "restart":
+                self.restart()
+                result = None
             elif op == "open_folder":
                 result = self._open_folder(args.get("path", ""))
             else:
@@ -132,6 +141,16 @@ class SettingsWindow:
         panel.setCanCreateDirectories_(True)
         panel.setPrompt_("Choose")
         return str(panel.URL().path()) if panel.runModal() == 1 else None
+
+    def _choose_file(self):
+        """Pick a program (the Claude Code command); hidden folders are shown, it usually lives in one."""
+        panel = NSOpenPanel.openPanel()
+        panel.setCanChooseDirectories_(False)
+        panel.setCanChooseFiles_(True)
+        panel.setShowsHiddenFiles_(True)
+        panel.setTreatsFilePackagesAsDirectories_(True)
+        panel.setPrompt_("Choose")
+        return str(panel.URL().path()) if panel.runModal() == 1 else ""
 
     def _open_folder(self, path: str):
         p = Path(path).expanduser()

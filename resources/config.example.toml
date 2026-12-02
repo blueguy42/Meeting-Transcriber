@@ -8,8 +8,8 @@
 # "auto" = detect Indonesian/English per ~60s chunk. Or "id" / "en".
 # language = "auto"
 
-# Names and terms Whisper should spell correctly (people, products, jargon):
-# vocabulary = ["Budi", "Dina"]
+# Names and terms Whisper should spell correctly (people, products, jargon), in groups you can switch on and off:
+# word_groups = [{name = "Research team", on = true, words = ["Budi", "Dina"]}]
 
 # Tell the other people in a meeting apart ("Others 1", "Others 2"...), on this Mac. The first time it
 # downloads ~35 MB of models. diarize_speakers = 0 works out how many people there are; or give a number.

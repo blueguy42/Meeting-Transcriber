@@ -17,6 +17,7 @@ from ..processing.jobs import Tracker
 from ..recording import Recorder
 from ..recording.device_watcher import DeviceWatcher
 from ..settings import config
+from ..settings.api import RESTART_ONLY
 from ..settings.model import Settings
 from .bar_presenter import BarPresenter
 from .permission_controller import PermissionController
@@ -39,6 +40,7 @@ class App:
         self.cfg.meetings_dir.mkdir(parents=True, exist_ok=True)
         self._progress_throttle = mtlog.Throttle()
         log.info("Meetings folder: %s; permissions missing: %s", self.cfg.meetings_dir, permissions.missing() or "none")
+        self._opened_with = {k: getattr(self.cfg, k) for k in RESTART_ONLY}  # the settings read only now
         self.prompt = self.cfg.default_prompt  # the Summary style
         self.bar = None  # the floating control bar, created once the app is running
         self._settings = None  # the Settings window, created on first use
@@ -80,7 +82,7 @@ class App:
         if self._settings is None:
             from ..settings.window import SettingsWindow
 
-            self._settings = SettingsWindow(on_change=self._on_settings_changed)
+            self._settings = SettingsWindow(on_change=self._on_settings_changed, needs_restart=self.needs_restart, restart=self.permissions.restart)
         self._settings.show()
 
     def _on_settings_changed(self):
@@ -94,6 +96,23 @@ class App:
         if self.bar is not None:
             self.bar.set_capturable(bool(self.cfg.overlay_in_captures))
         self._start_hotkeys()
+
+    def toggle_word_group(self, index: int) -> None:
+        """Switch a group of names and terms on or off from the bar; it counts from the next transcript."""
+        groups = [dict(g) for g in self.reload_cfg().word_groups]
+        if not 0 <= index < len(groups):
+            return
+        groups[index]["on"] = not groups[index].get("on")
+        try:
+            config.set_values({"word_groups": groups})
+        except Exception as e:
+            notify("Meeting Transcriber", "Could not save setting", str(e)[:150])
+            return
+        self._on_settings_changed()
+
+    def needs_restart(self, values: dict) -> bool:
+        """Does anything in the saved settings only take effect when the app opens, and differ from what it opened with?"""
+        return any(bool(values.get(k)) != bool(self._opened_with.get(k)) for k in RESTART_ONLY)
 
     def choose_prompt(self, name):
         try:

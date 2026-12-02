@@ -202,6 +202,22 @@ class Wiring(unittest.TestCase):
             a.processing.process_again(job)  # already named: only the summary is left
         self.assertEqual([c.kwargs for c in run.call_args_list], [{"from_transcript": True}, {"summarize_only": True}])
 
+    def test_a_group_of_words_can_be_switched_from_the_menu(self):
+        groups = [{"name": "Team", "on": True, "words": ["Budi"]}, {"name": "Client", "on": False, "words": ["Austin"]}]
+        self.app.cfg = self.app.cfg.replace(word_groups=groups)
+        with mock.patch.object(config, "load", return_value=self.app.cfg):
+            sub = next(i for i in self.app.presenter.overlay_menu() if i.get("id") == "words")["sub"]
+            self.assertEqual([(o["label"], o["checked"]) for o in sub], [("Team", True), ("Client", False)])
+            with mock.patch.object(config, "set_values") as save, mock.patch.object(self.app, "_on_settings_changed"):
+                self.app.presenter.overlay_menu_click("words:1")
+        self.assertEqual([g["on"] for g in save.call_args[0][0]["word_groups"]], [True, True])
+        self.assertFalse(groups[1]["on"])  # the loaded settings are not edited in place
+
+    def test_only_a_changed_start_muted_setting_needs_a_restart(self):
+        opened = dict(self.app._opened_with)
+        self.assertFalse(self.app.needs_restart({**opened, "screenshot_scale": 100}))
+        self.assertTrue(self.app.needs_restart({**opened, "start_muted_mic": not opened["start_muted_mic"]}))
+
     def test_the_menu_can_name_the_speakers_of_any_meeting(self):
         menu = self.app.presenter.overlay_menu()
         process = next(i for i in menu if i.get("id") == "process")
