@@ -10,7 +10,7 @@ from ..meetings import documents
 from ..meetings.audio import has_audio
 from ..meetings.meeting import Meeting
 from ..processing import control, progress
-from ..processing.pipeline import name_existing, process, summarize_existing, transcribe_existing
+from ..processing.pipeline import after_transcript, name_existing, process, speakers_still_to_name, summarize_existing, transcribe_existing
 from ..summary.summarize import notes_lines
 from ..transcription import clear_checkpoint
 
@@ -87,31 +87,33 @@ class ProcessingController:
             return
         self.run_pipeline(meeting, name_only=True)
 
-    def run_pipeline(self, meeting, summarize_only=False, transcribe_only=False, name_only=False):
+    def run_pipeline(self, meeting, summarize_only=False, transcribe_only=False, name_only=False, from_transcript=False):
+        """Queue a meeting. from_transcript: its transcript is written, carry on with what is left (naming the speakers, the summary)."""
         prompt = self.app.prompt
         cfg0 = self.app.reload_cfg()
         self.jobs.labels = (cfg0.my_label, cfg0.others_label)
-        quick = summarize_only or transcribe_only or name_only  # an existing meeting
+        quick = summarize_only or transcribe_only or name_only or from_transcript  # an existing meeting
         reading = not quick and self.docs.pending(meeting) > 0  # a recording that has just stopped
         n_docs = len([x for x in documents.load(meeting) if x.get("status") in ("ready", "queued", "reading")]) if cfg0.use_documents else 0
         job = self.jobs.add(
             meeting.folder,
             summarize=not name_only and bool(cfg0.auto_summarize or summarize_only),  # (transcribing a meeting follows the auto-summarize setting)
-            transcribe=not name_only and not (summarize_only and meeting.has_transcript),
+            transcribe=not name_only and not from_transcript and not (summarize_only and meeting.has_transcript),
             recorded=not quick,  # an existing meeting: no "Recorded" step
             diarize=bool(cfg0.diarize),  # "Telling speakers apart" is a part of Transcribing
             notes=notes_lines(meeting, cfg0),
             documents=n_docs,
             reading=reading,  # the summary also reads the notes you took (shown under "Summarizing")
             mode="name" if name_only else "summarize" if summarize_only else "transcribe" if transcribe_only else "full",
-            naming=bool(name_only or (not summarize_only and naming_wanted_for_job(meeting, cfg0))),  # Claude names the speakers once the transcript is written
+            # Claude names the speakers once a transcript is written (a summary of a meeting with no transcript writes one first)
+            naming=bool(name_only or ((not summarize_only or not meeting.has_transcript) and naming_wanted_for_job(meeting, cfg0))),
         )
         on_main(self.app.presenter.open_status)
         log.info("Job queued: %s (summarize=%s, transcribe_only=%s, summarize_only=%s)", meeting.name, bool(cfg0.auto_summarize or summarize_only), transcribe_only, summarize_only)
 
-        self._start_job(job, meeting, summarize_only, transcribe_only, prompt, reading, name_only)
+        self._start_job(job, meeting, summarize_only, transcribe_only, prompt, reading, name_only, from_transcript)
 
-    def _start_job(self, job, meeting, summarize_only, transcribe_only, prompt, reading, name_only=False):
+    def _start_job(self, job, meeting, summarize_only, transcribe_only, prompt, reading, name_only=False, from_transcript=False):
         """Run (or, after a pause, run again) one meeting's processing on its own thread, one meeting at a time."""
         ctrl = control.JobControl()
         self.controls[job] = ctrl
@@ -139,6 +141,8 @@ class ProcessingController:
                         self.docs.wait(meeting, lambda done, total: say(progress.reading_documents(done, total)))
                     if name_only:
                         new_meeting, out = name_existing(meeting, cfg, progress=say)
+                    elif from_transcript:
+                        new_meeting, out = after_transcript(meeting, cfg, prompt, progress=say, summarize=True if summarize_only else None)
                     elif transcribe_only:
                         new_meeting, out = transcribe_existing(meeting, cfg, prompt, progress=say)
                     elif summarize_only:
@@ -177,11 +181,12 @@ class ProcessingController:
             return
         meeting, summarize_only, transcribe_only, prompt, name_only = args
         at = info["paused_at"]
-        if at in ("summarize", "naming") and not name_only:  # the transcript is done: only the summary is asked for again (it names the speakers first if they were not)
+        if at == "summarize" and not name_only:  # the transcript is done: only the summary is asked for again
             summarize_only, transcribe_only = True, False
         self.jobs.resume(job_id)
         log.info("Job resumed at %s: %s", at, meeting.name)
-        self._start_job(job_id, meeting, summarize_only, transcribe_only, prompt, reading=(at == "readdocs"), name_only=name_only)
+        self._start_job(job_id, meeting, summarize_only, transcribe_only, prompt, reading=(at == "readdocs"), name_only=name_only,
+                        from_transcript=(at == "naming" and not name_only))  # name them, then summarize only if this job was going to
 
     def pause_job(self, job_id: int) -> None:
         """Stop the step that is running (within a second or two); Resume carries on from there."""
@@ -215,6 +220,8 @@ class ProcessingController:
             self.run_pipeline(meeting, name_only=True)
         elif mode == "transcribe":
             self.run_pipeline(meeting, transcribe_only=True)
+        elif mode != "summarize" and meeting.has_transcript and speakers_still_to_name(meeting, self.app.reload_cfg()):
+            self.run_pipeline(meeting, from_transcript=True)  # stopped while naming the speakers: that is still to do
         elif mode == "summarize" or meeting.has_transcript:  # a finished transcript is kept
             self.run_pipeline(meeting, summarize_only=True)
         else:

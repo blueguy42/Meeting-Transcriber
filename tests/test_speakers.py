@@ -268,6 +268,54 @@ class TheRecordAndTheHistory(unittest.TestCase):
         self.assertEqual(speakers.history(self.m)[-1]["to"], "Budi")
 
 
+class ResumingAfterNaming(unittest.TestCase):
+    """A job paused (or cancelled) while the speakers were being named carries on with exactly what was left."""
+
+    def setUp(self):
+        self.m = make()
+        self.said = []
+
+    def run_after(self, cfg, summarize=None):
+        with mock.patch.object(pipeline.config, "find_claude", return_value="/bin/claude"), \
+                mock.patch.object(pipeline, "name_speakers") as ask, \
+                mock.patch.object(pipeline, "summarize_meeting", return_value=self.m.folder / "summary-default.md") as summary, \
+                mock.patch.object(pipeline, "finish", return_value=(self.m, self.m.folder / "summary.docx")):
+            result = pipeline.after_transcript(self.m, cfg, "default", self.said.append, summarize)
+        return result, ask, summary
+
+    def test_the_speakers_are_named_and_then_the_summary_is_written(self):
+        _r, ask, summary = self.run_after(Settings(auto_summarize=True))
+        ask.assert_called_once()
+        summary.assert_called_once()
+        self.assertEqual(self.said, ["Naming speakers…", "Summarizing with Claude…"])
+
+    def test_with_automatic_summaries_off_no_summary_is_written(self):
+        result, ask, summary = self.run_after(Settings(auto_summarize=False))
+        ask.assert_called_once()
+        summary.assert_not_called()
+        self.assertEqual(result, (self.m, self.m.transcript_file))
+
+    def test_a_summary_job_still_writes_its_summary_when_automatic_summaries_are_off(self):
+        _r, ask, summary = self.run_after(Settings(auto_summarize=False), summarize=True)
+        ask.assert_called_once()
+        summary.assert_called_once()
+
+    def test_speakers_already_named_are_not_asked_about_again(self):
+        speakers.mark_checked(self.m)
+        _r, ask, summary = self.run_after(Settings(auto_summarize=True))
+        ask.assert_not_called()
+        summary.assert_called_once()
+
+    def test_running_the_step_again_keeps_the_names_you_chose(self):
+        cfg = Settings()
+        speakers.record_lines(self.m, cfg)
+        speakers.rename(self.m, cfg, "Others 3", "Rina")
+        speakers.apply_saved(self.m, cfg)  # the first, interrupted, run
+        speakers.apply_saved(self.m, cfg)  # and the one on resume, over a transcript that already says Rina
+        self.assertEqual(speakers.saved(self.m)["Others 3"]["name"], "Rina")
+        self.assertIn("] Rina: Can I add", self.m.transcript_file.read_text())
+
+
 class PipelineStep(unittest.TestCase):
     def setUp(self):
         self.cfg = Settings()

@@ -166,6 +166,42 @@ class Wiring(unittest.TestCase):
         a.presenter.overlay_status_action("nextsample", job, "Others 1")
         self.assertEqual(rows()["Others 1"], True)  # and it does not vanish when the one playing stops
 
+    def paused_while_naming(self, **kind):
+        """A job that was paused at the naming step, and what resuming it starts."""
+        a, m = self.app, self.make_meeting()
+        job = a.jobs.add(m.folder, summarize=kind.get("auto", True), naming=True, transcribe=True)
+        flags = (m, kind.get("summarize_only", False), kind.get("transcribe_only", False), "default", False)
+        a.processing.jobargs[job] = flags
+        a.jobs.begin(job)
+        a.jobs.feed(job, "Naming speakers…")
+        a.jobs.pause(job)
+        self.assertEqual(a.jobs.job(job)["paused_at"], "naming")
+        with mock.patch.object(a.processing, "_start_job") as start:
+            a.processing.resume_job(job)
+        return start.call_args
+
+    def test_resuming_while_naming_names_the_speakers_and_leaves_the_summary_to_the_setting(self):
+        call = self.paused_while_naming()
+        self.assertTrue(call.kwargs["from_transcript"])
+        self.assertEqual(call.args[2:4], (False, False))  # not turned into a summary-only job: the setting decides
+
+    def test_resuming_a_summary_job_paused_while_naming_still_summarizes(self):
+        call = self.paused_while_naming(summarize_only=True)
+        self.assertTrue(call.kwargs["from_transcript"])
+        self.assertTrue(call.args[2])
+
+    def test_processing_again_after_cancelling_while_naming_does_the_naming(self):
+        a, m = self.app, self.make_meeting()
+        job = {"id": 99, "folder": str(m.folder), "mode": "full"}
+        with mock.patch.object(a.processing, "run_pipeline") as run, mock.patch.object(a.jobs, "dismiss"), \
+                mock.patch("meeting_transcriber.processing.pipeline.config.find_claude", return_value="/bin/claude"):
+            a.processing.process_again(job)
+            from meeting_transcriber.meetings import speakers
+
+            speakers.mark_checked(m)
+            a.processing.process_again(job)  # already named: only the summary is left
+        self.assertEqual([c.kwargs for c in run.call_args_list], [{"from_transcript": True}, {"summarize_only": True}])
+
     def test_the_menu_can_name_the_speakers_of_any_meeting(self):
         menu = self.app.presenter.overlay_menu()
         process = next(i for i in menu if i.get("id") == "process")

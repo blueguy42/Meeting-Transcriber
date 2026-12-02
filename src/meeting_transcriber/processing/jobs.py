@@ -184,6 +184,7 @@ class Tracker:
                                            else "Resuming continues from the last speech burst.")
                 if not job["note"]:
                     job["note"] = {"summarize": "Resuming starts this step again. The transcript is kept.",
+                                   "naming": "Resuming starts this step again. The transcript is kept.",
                                    "readdocs": "Resuming carries on with the documents."}.get(now["key"], "")
         self.on_change()
 

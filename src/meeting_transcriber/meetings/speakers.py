@@ -235,7 +235,8 @@ def apply_saved(meeting: Meeting, cfg: Settings) -> None:
     except (OSError, ValueError):
         return
     old = meta.get("speakers") or {}
-    present = {s for _, s, _ in lines(meeting)}
+    # by voice, not by the name shown: this can run again over a transcript that already carries your names (a paused naming step)
+    present = {s for _, s, _ in lines(meeting)} | {raw for raw in line_labels(meeting, cfg) if raw}
     keep = {raw: e for raw, e in old.items() if e.get("by") == "user" and raw in present}
     if old != keep or meta.get("speakers_checked"):
         meta["speakers"] = keep

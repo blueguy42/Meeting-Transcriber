@@ -353,7 +353,7 @@ panel, so no tab is ever out of reach, even if the only meeting left was cancell
 
 **Pause or cancel processing.** Pause stops the current step within a second or two and shows **Paused at <step>**; **Resume** carries on, and a paused
 meeting does not hold up the next one. Transcribing keeps its place (it continues from the last speech burst); telling speakers
-apart and summarizing start their step again (the transcript is kept). **Cancel** asks first, because the current step's progress is
+apart, naming the speakers and summarizing start their step again (the transcript is kept). **Cancel** asks first, because the current step's progress is
 lost; the recording is always kept, and the cancelled row offers **Process again** or **Dismiss**. Saving the files can't be stopped,
 it just finishes. A paused meeting is forgotten if you quit the app (the recording stays).
 
@@ -687,7 +687,8 @@ report, which raises `Stopped("pause" | "cancel")`, so a step stops at its next 
 bursts, valid only for the same model, language, vocabulary and bursts); the next run skips those bursts, and a finished or cancelled
 transcription deletes it. The Claude call runs with `Popen` in its own process group and is killed on a stop. A stop during the Word
 export is ignored (it finishes), and one asked for during audio compression waits for the next step. Resume runs the job again from the
-paused step (a pause during summarizing re-runs only the summary).
+paused step (a pause during summarizing re-runs only the summary; one during naming the speakers names them and then summarizes only if the job was going to,
+`pipeline.after_transcript`, which *Process again* also uses after a job cancelled there).
 
 Each track is cut into bursts of speech and each burst is transcribed on its own with mlx-whisper, with exact timestamps;
 silence is skipped. Mic bursts whose loudness envelope mirrors the system audio (speaker bleed) are dropped before and after

@@ -28,6 +28,26 @@ def process(meeting: Meeting, cfg: Settings, prompt_name: str | None = None, pro
     return finish(meeting, cfg, summarize_meeting(meeting, cfg, prompt_name), progress)
 
 
+def speakers_still_to_name(meeting: Meeting, cfg: Settings) -> bool:
+    """The transcript is written, but the naming step never got to the end (it was paused, cancelled or interrupted)."""
+    try:
+        checked = meeting.read_meta().get("speakers_checked")
+    except (OSError, ValueError):
+        return False
+    return not checked and naming_wanted(meeting, cfg)
+
+
+def after_transcript(meeting: Meeting, cfg: Settings, prompt_name: str | None = None, progress=print, summarize: bool | None = None) -> tuple[Meeting, Path]:
+    """Carry on once the transcript exists (resuming, or processing again, a job stopped while naming the speakers): name them if that
+    was not finished, then summarize if wanted (None: as the auto-summarize setting says)."""
+    if speakers_still_to_name(meeting, cfg):
+        name_the_speakers(meeting, cfg, progress)
+    if not (cfg.auto_summarize if summarize is None else summarize):
+        return meeting, meeting.transcript_file
+    progress(SUMMARIZING)
+    return finish(meeting, cfg, summarize_meeting(meeting, cfg, prompt_name), progress)
+
+
 def naming_wanted(meeting: Meeting, cfg: Settings) -> bool:
     """Is it worth asking Claude for the speakers' names: it is on, the other people were told apart, Claude Code is there."""
     return bool(cfg.name_speakers and cfg.diarize and config.find_claude(cfg) and speakers.raw_labels(meeting, cfg))
