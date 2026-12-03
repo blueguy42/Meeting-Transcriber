@@ -595,6 +595,7 @@ a notification and the previous settings stay in effect.
 | A document says *No text found* | It is probably scanned or all pictures: add it again with *Read text in images (OCR)* ticked. Very blurry or low-resolution pictures cannot be read |
 | A document was not added | A notification says why: already added, too big (over 100 MB), not a supported kind of file, or the limit of 30 documents |
 | No small boxes to click when pointing at buttons | Allow the app in System Settings → Privacy & Security → Accessibility (optional; whole windows and dragging work without it) |
+| *The microphone didn't shut down* | A rare macOS audio hiccup. The recording is still saved (or deleted, if you cancelled). Quit the app and open it again before the next one |
 | Screenshot error about Screen Recording | Allow the app in System Settings → Privacy & Security, then restart it |
 | A meeting failed to process or summarize | **⋮ → Process a meeting → Summarize…**, or use the command line below |
 | The summary fails on a very long meeting | See "Very long meetings" above |

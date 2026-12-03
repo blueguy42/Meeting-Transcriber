@@ -1,11 +1,14 @@
 """Start, pause, resume and stop a Recorder with the audio devices left out (nothing is opened)."""
 
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
-from meeting_transcriber.recording import Recorder
+from meeting_transcriber.recording import Recorder, recorder
 from meeting_transcriber.settings.model import Settings
 
 
@@ -144,6 +147,37 @@ class Threads(unittest.TestCase):
     def test_every_loop_the_recorder_starts_exists(self):
         for name in ("_read_helper", "_write_loop", "_watch_mic", "_watch_output", "_meta_loop"):
             self.assertTrue(callable(getattr(Recorder, name)), name)
+
+
+class StuckMicrophone(unittest.TestCase):
+    """Closing the stream can deadlock inside CoreAudio: the app must carry on, and ask to be restarted."""
+
+    def test_a_stream_that_never_closes_does_not_hold_up_cancel(self):
+        release, said = threading.Event(), []
+        self.addCleanup(release.set)
+        r = Recorder(Settings(meetings_dir=Path(tempfile.mkdtemp())), on_warning=said.append)
+        r._start_capture = lambda m: None
+        meeting = r.start()
+        r._stream = SimpleNamespace(stop=release.wait, close=lambda: None)
+        with mock.patch.object(recorder, "MIC_CLOSE_TIMEOUT", 0.2):
+            began = time.time()
+            r.cancel()
+        self.assertLess(time.time() - began, 3)
+        self.assertFalse(meeting.folder.exists())  # still thrown away
+        self.assertTrue(r.mic_stuck)
+        self.assertEqual(said, [recorder.MIC_STUCK])
+        with self.assertRaisesRegex(RuntimeError, "open it again"):
+            r.start()
+        self.assertFalse(r.recording)
+
+    def test_a_stream_that_closes_normally_leaves_no_mark(self):
+        done = []
+        r = Recorder(Settings(meetings_dir=Path(tempfile.mkdtemp())), on_warning=done.append)
+        r._stream = SimpleNamespace(stop=lambda: done.append("stop"), close=lambda: done.append("close"))
+        r._drop_mic()
+        self.assertEqual(done, ["stop", "close"])
+        self.assertIsNone(r._stream)
+        self.assertFalse(r.mic_stuck)
 
 
 if __name__ == "__main__":

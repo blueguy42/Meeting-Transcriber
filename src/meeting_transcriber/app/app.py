@@ -4,6 +4,7 @@ Run via the double-clickable MeetingTranscriber.app (or `python -m meeting_trans
 """
 
 import logging
+import os
 import re
 
 from PyObjCTools import AppHelper
@@ -184,6 +185,9 @@ class App:
     def _terminate(self):
         from AppKit import NSApp
 
+        if self.rec.mic_stuck:  # a normal exit would have PortAudio close the stuck stream again, and hang
+            logging.shutdown()
+            os._exit(0)
         NSApp.terminate_(None)
 
 

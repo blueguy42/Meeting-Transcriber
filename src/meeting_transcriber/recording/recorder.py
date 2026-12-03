@@ -23,6 +23,8 @@ from .wavtools import cut_wav, make_resampler
 
 
 SR = 16000
+MIC_CLOSE_TIMEOUT = 3.0  # seconds the microphone gets to shut down before it is given up on
+MIC_STUCK = "The microphone didn't shut down. Quit Meeting Transcriber and open it again before your next recording."
 
 
 class Recorder:
@@ -46,6 +48,7 @@ class Recorder:
         self._mic_written = 0  # samples written to mic.wav (at SR)
         self._mic_resync = False  # stream was reopened: pad the gap with silence
         self._mic_lost = False
+        self.mic_stuck = False  # a stream never finished closing: audio is unusable until the app is restarted (see _drop_mic)
         self._mic_events: list[dict] = []  # device changes during the recording (wall clock)
         self._out_watcher: threading.Thread | None = None
         self.on_device_change = None  # ("mic" | "system", device name): called from a watcher thread when the device was switched
@@ -86,6 +89,8 @@ class Recorder:
     def start(self) -> Meeting:
         if self.recording:
             raise RuntimeError("already recording")
+        if self.mic_stuck:
+            raise RuntimeError(MIC_STUCK)
         stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
         d = self.cfg.meetings_dir / stamp
         n = 2
@@ -203,13 +208,28 @@ class Recorder:
             return False
 
     def _drop_mic(self) -> None:
-        if self._stream is not None:
+        """Close the microphone stream, without ever hanging the app on it.
+
+        Stopping a stream can deadlock inside CoreAudio (PortAudio's IO thread and the caller each wait for the other's
+        lock). So it is closed on a thread of its own: if that doesn't come back it is left behind, the recording is
+        finished as usual, and mic_stuck says that no stream may be touched again in this process."""
+        stream, self._stream = self._stream, None
+        if stream is None:
+            return
+
+        def close():
             try:
-                self._stream.stop()
-                self._stream.close()
+                stream.stop()
+                stream.close()
             except Exception:
                 pass
-            self._stream = None
+
+        closer = threading.Thread(target=close, daemon=True)
+        closer.start()
+        closer.join(MIC_CLOSE_TIMEOUT)
+        if closer.is_alive():
+            self.mic_stuck = True
+            self.warn(MIC_STUCK)
 
     def _watch_mic(self) -> None:
         """Follow the default microphone: reopen when it changes, vanishes or stops delivering audio.
@@ -234,6 +254,9 @@ class Recorder:
                 if reason != "retry":
                     pending = {"t": time.time(), "event": "switched" if reason == "changed" else "stalled"}
                     self._drop_mic()
+                    if self.mic_stuck:  # nothing can be reopened: the rest of this recording has no microphone
+                        self._mic_events.append({**pending, "event": "lost"})
+                        return
                     if not self._mic_lost:
                         self.warn("microphone changed or disconnected - reopening")
                 try:  # PortAudio only sees devices that existed when it was initialised
