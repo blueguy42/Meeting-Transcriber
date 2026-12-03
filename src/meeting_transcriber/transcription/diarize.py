@@ -5,17 +5,24 @@ speech turns and groups them by voice, deliberately too fine. Each group is then
 and the closest groups are merged until the widest gap between "the same person" and "another person" distances is reached, so the number of
 people comes from the meeting itself (see automatic_distance). Merging whole voiceprints (instead of one threshold on individual turns)
 holds up from a 2-minute call to a 1-hour one.
+
+The models run in a separate process (diarize_worker.py), so that the app stays responsive while they work.
 """
 
+import json
 import os
+import queue
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
+import threading
 from pathlib import Path
 
 import numpy as np
 
+from ..processing import control
 from ..processing.progress import diarizing, downloading_model, MATCHING_VOICES
 from ..settings import config
 
@@ -29,6 +36,7 @@ FINE_THRESHOLD = 0.5  # sherpa's own clustering, set low so it over-splits inste
 MERGE_DISTANCE = 0.30  # used when a meeting shows no clear gap (see automatic_distance): the same voice merges below ~0.2, two voices are usually above ~0.3
 SAME_VOICE, FARTHEST = 0.15, 0.75  # a typical distance within one person's voice, and the largest distance between two voices
 HIGHEST_MERGE, LOWEST_SPLIT, MIN_GAP = 0.30, 0.25, 0.05  # limits for the automatic cut
+WORKER = "meeting_transcriber.transcription.diarize_worker"
 PER_GROUP_SECONDS = 40.0  # speech used to build one group's voiceprint
 MIN_TURN_SECONDS, MAX_TURN_SECONDS = 1.0, 8.0
 
@@ -175,22 +183,17 @@ def merge_groups(prints: dict, speakers: int = 0, max_distance: float | None = N
     return {m: n for n, g in enumerate(ranked) for m in members[g]}
 
 
-def diarize(audio: np.ndarray, speakers: int = 0, progress=lambda msg: None) -> list[tuple[float, float, int]]:
-    """Speech turns (start s, end s, speaker) of 16 kHz mono float audio, time-ordered; speaker 0 talks the most.
-    Raises RuntimeError if the models cannot be fetched or loaded."""
+def run_models(audio: np.ndarray, seg_model: str, emb_model: str, threads: int, say) -> tuple[list, dict]:
+    """The slow part, in the worker process: speech turns (start s, end s, group), deliberately over-split, and each group's voiceprint."""
     import sherpa_onnx
 
-    if len(audio) < SR:
-        return []
-    seg_model, emb_model = ensure_models(progress)
-    threads = max(1, min(8, (os.cpu_count() or 4) // 2))
     try:
         cfg = sherpa_onnx.OfflineSpeakerDiarizationConfig(
             segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
-                pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(seg_model)),
+                pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=seg_model),
                 num_threads=threads,
             ),
-            embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(emb_model), num_threads=threads),
+            embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=emb_model, num_threads=threads),
             clustering=sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=FINE_THRESHOLD),
             min_duration_on=0.3,
             min_duration_off=0.5,
@@ -210,12 +213,82 @@ def diarize(audio: np.ndarray, speakers: int = 0, progress=lambda msg: None) -> 
         percent = int(100 * done / max(total, 1))
         if percent != shown[0]:  # the engine reports every chunk; the menu only needs each percent once
             shown[0] = percent
-            progress(diarizing(percent))
+            say({"percent": percent})
         return 0
 
     turns = [(r.start, r.end, r.speaker) for r in engine.process(audio, callback=tick).sort_by_start_time()]
     if not turns:
+        return [], {}
+    say({"matching": True})
+    return turns, _voiceprints(audio, turns, extractor)
+
+
+def separate(audio: np.ndarray, seg_model: Path, emb_model: Path, threads: int, progress) -> tuple[list, dict]:
+    """run_models in a process of its own. Its progress is passed on, and a pause or cancel (control.Stopped, raised here or by
+    `progress`) ends it at once."""
+    src = str(Path(__file__).resolve().parents[2])
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH")) if p)}
+    with tempfile.TemporaryFile() as errors:
+        worker = subprocess.Popen([sys.executable, "-m", WORKER, str(seg_model), str(emb_model), str(threads)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, env=env)
+        lines: queue.Queue = queue.Queue()
+
+        def send():
+            try:
+                worker.stdin.write(memoryview(np.ascontiguousarray(audio, dtype=np.float32)).cast("B"))
+                worker.stdin.close()
+            except (OSError, ValueError):
+                pass  # it ended early: what it said (or its exit) tells why
+
+        def receive():
+            for line in worker.stdout:
+                lines.put(line)
+            lines.put(None)
+
+        threads_ = [threading.Thread(target=f, daemon=True) for f in (send, receive)]
+        for t in threads_:
+            t.start()
+        try:
+            while True:
+                control.check()  # (also while the worker has nothing to report)
+                try:
+                    line = lines.get(timeout=0.25)
+                except queue.Empty:
+                    continue
+                if line is None:
+                    break
+                message = json.loads(line)
+                if "percent" in message:
+                    progress(diarizing(message["percent"]))
+                elif "matching" in message:
+                    progress(MATCHING_VOICES)
+                elif "error" in message:
+                    raise RuntimeError(message["error"])
+                else:
+                    turns = [tuple(t) for t in message["turns"]]
+                    return turns, {g: (np.array(vec, dtype=np.float64), weight) for g, vec, weight in message["prints"]}
+            worker.wait()
+            errors.seek(0)
+            last = errors.read().decode(errors="replace").strip().splitlines()[-1:]
+            raise RuntimeError(f"telling speakers apart stopped unexpectedly (exit {worker.returncode}{': ' + last[0] if last else ''})")
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+            worker.wait()
+            for t in threads_:
+                t.join(2)
+            worker.stdout.close()
+
+
+def diarize(audio: np.ndarray, speakers: int = 0, progress=lambda msg: None) -> list[tuple[float, float, int]]:
+    """Speech turns (start s, end s, speaker) of 16 kHz mono float audio, time-ordered; speaker 0 talks the most.
+    Raises RuntimeError if the models cannot be fetched or loaded."""
+    if len(audio) < SR:
         return []
-    progress(MATCHING_VOICES)
-    mapping = merge_groups(_voiceprints(audio, turns, extractor), speakers)
+    seg_model, emb_model = ensure_models(progress)
+    threads = max(1, min(8, (os.cpu_count() or 4) // 2))
+    turns, prints = separate(audio, seg_model, emb_model, threads, progress)
+    if not turns:
+        return []
+    mapping = merge_groups(prints, speakers)
     return [(a, b, mapping[g]) for a, b, g in turns if g in mapping]
