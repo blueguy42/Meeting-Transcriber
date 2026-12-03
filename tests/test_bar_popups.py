@@ -1,12 +1,16 @@
 """The floating bar and the popups beside it, built offscreen with a fake host: opening one popup closes the others, the toasts
 take turns, and the panels are rebuilt when the bar is taken out of (or put back into) screenshots."""
 
+import base64
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from AppKit import NSApplication
 from Foundation import NSDate, NSRunLoop
+from PIL import Image
 
 from meeting_transcriber.bar import Bar
 from meeting_transcriber.settings import config
@@ -25,8 +29,10 @@ class Host:
     status_jobs = [{"id": 1, "name": "Weekly sync", "state": "active", "stage": "x", "progress": 0.4, "when": "", "buttons": []}]
     def overlay_status(self): return {"jobs": self.status_jobs, "canRecord": True}
     def overlay_status_action(self, act, job_id, arg=None): self.calls.append(("status", act, job_id)); self.status_args = getattr(self, "status_args", []) + [arg]
-    def overlay_docs(self): return {"docs": []}
-    def overlay_docs_action(self, act, doc_id): self.calls.append(("docs", act, doc_id))
+    list_docs, list_shots, list_files = [], [], {}
+    def overlay_docs(self): return {"docs": self.list_docs, "shots": self.list_shots, "paused": False, "addKey": "⌃⌥D", "shotKey": "⌃⌥S"}
+    def overlay_docs_action(self, act, doc_id=None): self.calls.append(("docs", act, doc_id))
+    def overlay_docs_file(self, tab, item_id): return self.list_files.get((tab, item_id))
     def overlay_notes_info(self): return {"timeKey": "<cmd>+t", "timeLabel": "⌘T"}
     def overlay_notes_save(self, text): self.calls.append(("notes", text)); return None
 
@@ -278,6 +284,121 @@ class Popups(unittest.TestCase):
     def test_a_meeting_without_other_speakers_shows_no_speakers_section(self):
         self.finished_meeting(speakers=[])
         self.assertFalse(self.evaluate("!!document.querySelector('.spw')"))
+
+    def open_list(self, **kwargs):
+        note = Path(tempfile.mkdtemp()) / "Agenda.txt"
+        note.write_text("agenda")
+        self.host.list_docs = [{"id": "d1", "name": "Agenda.txt", "kind": "txt", "meta": "Text · added 00:05", "status": {"k": "ok", "text": "Ready"}, "pct": 1}]
+        self.host.list_shots = [{"id": f"shot_{n:05d}.jpg", "name": f"Screenshot {n}", "meta": "590 × 320", "src": ""} for n in range(1, 13)]
+        self.host.list_files = {("docs", "d1"): note}
+        self.bar.docs.open(**kwargs)
+        pump(0.5)
+
+    def list_js(self, js):
+        out = []
+        self.bar.docs.surface.web.evaluateJavaScript_completionHandler_(js, lambda r, e: out.append(r if e is None else str(e)))
+        pump(0.25)
+        return out[0] if out else None
+
+    def test_the_list_has_a_tab_for_screenshots_and_remembers_it(self):
+        self.open_list()
+        self.assertEqual(self.list_js("Array.from(document.querySelectorAll('.dtab')).map(t => t.innerText.replace(/\\s+/g, ' ')).join('|')"), "Documents 1|Screenshots 12")
+        self.list_js("document.querySelector('.dtab[data-id=shots]').click()")
+        pump(0.3)
+        self.assertEqual(self.list_js("document.querySelectorAll('.dr.s').length"), 12)
+        self.list_js("document.querySelector('.dfoot .b').click()")
+        self.list_js("document.querySelector('.dr .tr').click()")  # the bin deletes: it must not open the preview too
+        self.assertEqual([c[1:] for c in self.host.calls if c[0] == "docs"], [("shot", None), ("delete_shot", "shot_00001.jpg")])
+        self.assertIsNone(self.bar.docs.preview.key)
+        self.bar.docs.close()
+        self.bar.docs.open()
+        self.assertEqual(self.bar.docs.tab, "shots")
+
+    def test_a_new_screenshot_is_marked_and_scrolled_into_view(self):
+        self.open_list(tab="shots", reveal="shot_00012.jpg")
+        self.assertIn("just now", self.list_js("document.querySelector('.dr.new .dd').textContent"))
+        self.assertTrue(self.list_js("(() => { const r = document.querySelector('.dr.new').getBoundingClientRect(), b = document.querySelector('.rows').getBoundingClientRect();"
+                                     " return document.querySelector('.rows').scrollTop > 0 && r.bottom <= b.bottom + 1; })()"))
+
+    def test_clicking_a_row_opens_its_preview_and_clicking_it_again_closes_it(self):
+        self.open_list(tab="docs")
+        self.addCleanup(self.bar.docs.preview.close)
+        self.list_js("document.querySelector('.dr .dn').click()")
+        preview = self.bar.docs.preview
+        self.assertEqual(preview.key, ("docs", "d1"))
+        self.assertEqual(preview.panel.title(), "Agenda.txt")
+        self.assertEqual(preview.panel.sharingType(), 0)  # out of screenshots and screen shares, like the bar
+        self.assertTrue(self.list_js("document.querySelector('.dr').classList.contains('shown')"))
+        self.list_js("document.querySelector('.dr .dn').click()")
+        self.assertIsNone(preview.key)
+
+    def test_thumbnails_keep_their_shape_and_sit_in_the_middle_of_one_slot(self):
+        def picture(w, h):
+            buf = io.BytesIO()
+            Image.new("RGB", (w, h), "white").save(buf, "JPEG")
+            return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+        self.open_list()
+        self.host.list_shots = [{"id": str(i), "name": "s", "meta": "", "src": picture(*size)} for i, size in enumerate([(192, 108), (54, 108), (216, 24)])]
+        self.bar.docs.on_message({"op": "docs_tab", "id": "shots"})
+        pump(0.5)
+        boxes = json.loads(self.list_js("JSON.stringify(Array.from(document.querySelectorAll('.thumb')).map(t => { const s = t.getBoundingClientRect(), i = t.querySelector('img').getBoundingClientRect();"
+                                        " return [s.width, i.width, i.height, (i.left - s.left) - (s.right - i.right)]; }))"))
+        for (slot, w, h, off), ratio in zip(boxes, (192 / 108, 54 / 108, 216 / 24)):
+            self.assertEqual(slot, 72)
+            self.assertAlmostEqual(w / h, ratio, delta=0.1 * ratio)
+            self.assertAlmostEqual(off, 0, delta=1)
+        self.assertAlmostEqual(boxes[0][2], 34, delta=0.5)  # full height inside the 1 px border
+
+    def test_the_preview_window_takes_the_shape_of_each_file(self):
+        folder = Path(tempfile.mkdtemp())
+        for name, size in (("wide.png", (1600, 900)), ("tall.png", (600, 900))):
+            Image.new("RGB", size, "white").save(folder / name)
+        self.open_list(tab="docs")
+        self.host.list_docs = [{**self.host.list_docs[0], "id": n} for n in ("wide.png", "tall.png")]
+        self.host.list_files = {("docs", n): folder / n for n in ("wide.png", "tall.png")}
+        preview = self.bar.docs.preview
+        self.addCleanup(preview.close)
+        edges = []
+        for name, ratio in (("wide.png", 16 / 9), ("tall.png", 2 / 3), ("wide.png", 16 / 9)):
+            self.bar.docs.on_message({"op": "docs_preview", "id": name})
+            pump(0.3)
+            self.assertEqual(preview.key, ("docs", name))
+            size = preview.view.frame().size
+            self.assertAlmostEqual(size.width / size.height, ratio, delta=0.02)
+            frame = preview.panel.frame()
+            edges.append((round(frame.origin.x + frame.size.width), round(frame.origin.y)))
+        if self.bar.side == "right":
+            self.assertEqual({x for x, _ in edges}, {edges[0][0]})  # switching keeps the edge next to the list
+        self.assertEqual(edges[2], edges[0])  # a tall file may sit lower to fit; the next one goes back
+
+    def test_the_preview_goes_with_the_list_and_with_its_row(self):
+        self.open_list(tab="docs")
+        self.bar.docs.on_message({"op": "docs_preview", "id": "d1"})
+        self.host.list_docs = []  # deleted
+        self.bar.docs.render_list()
+        self.assertIsNone(self.bar.docs.preview.key)
+        self.open_list(tab="docs")
+        self.bar.docs.on_message({"op": "docs_preview", "id": "d1"})
+        self.bar.close_popups()
+        self.assertIsNone(self.bar.docs.preview.key)
+
+    def test_the_bar_grows_to_show_how_many_screenshots_and_documents_there_are(self):
+        def bar_js(js):
+            out = []
+            self.bar.surface.web.evaluateJavaScript_completionHandler_(js, lambda r, e: out.append(r if e is None else str(e)))
+            pump(0.3)
+            return out[0] if out else None
+
+        state = {"recording": True, "elapsed": 5, "paused": False, "busy": 0, "micMuted": False, "sysMuted": False}
+        self.bar.update({**state, "docsCount": 0, "docsReady": 0, "shotsCount": 0})
+        pump(0.4)
+        before = self.bar.frame().size.height
+        self.bar.update({**state, "docsCount": 4, "docsReady": 3, "shotsCount": 3})
+        pump(0.4)
+        self.assertEqual(bar_js("Array.from(document.querySelectorAll('.count')).map(c => c.innerText.trim()).join('|')"), "3|3/4")
+        self.assertGreater(self.bar.frame().size.height, before + 15)
+        self.assertEqual(bar_js("Array.from(document.querySelectorAll('.bar .btn[data-tip]')).slice(2, 6).map(b => b.id).join(',')"), "notes,shot,docadd,doclist")
 
 
 if __name__ == "__main__":

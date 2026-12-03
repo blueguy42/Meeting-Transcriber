@@ -77,7 +77,7 @@ function keySpec(e) {
   const mods = [e.ctrlKey && "<ctrl>", e.altKey && "<alt>", e.shiftKey && "<shift>", e.metaKey && "<cmd>"].filter(Boolean);
   return mods.length ? [...mods, key].join("+") : null;
 }
-const HOTKEYS = ["hotkey_record", "hotkey_screenshot", "hotkey_notes", "hotkey_documents", "hotkey_mute_mic", "hotkey_mute_system", "hotkey_notes_time"];
+const HOTKEYS = ["hotkey_record", "hotkey_notes", "hotkey_screenshot", "hotkey_documents", "hotkey_mute_mic", "hotkey_mute_system", "hotkey_notes_time"];
 for (const id of HOTKEYS) {
   const el = $(id);
   el.addEventListener("focus", () => { el.classList.add("recording"); el.value = "Press keys…"; });

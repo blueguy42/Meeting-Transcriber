@@ -116,8 +116,14 @@ class RecordingController:
     def toggle_system(self):
         self._toggle_mute("system", "system audio")
 
-    def shot(self):
-        """Freeze the screen under the mouse, let you choose an area, and save only that area (see screenshot.py)."""
+    def _show_list(self, tab: str, reveal: str | None) -> None:
+        """Bring the documents and screenshots list back, scrolled to what is new."""
+        if self.app.bar is not None and self.rec.recording:
+            self.app.bar.docs.open(tab, reveal)
+
+    def shot(self, from_list: bool = False):
+        """Freeze the screen under the mouse, let you choose an area, and save only that area (see screenshot.py).
+        Asked for from the list, the list comes back afterwards, with the new picture marked (or nothing, if cancelled)."""
         if not self.rec.recording or self.rec.paused or self.selector is not None:  # no screenshots while paused
             return
         try:
@@ -136,7 +142,10 @@ class RecordingController:
         def done(box):
             self.selector = None
             if box is None or not self.rec.recording:  # cancelled, or the recording ended meanwhile
+                if from_list:
+                    self._show_list("shots", None)
                 return
+            path = None
             try:
                 import Quartz
 
@@ -144,12 +153,14 @@ class RecordingController:
 
                 x, y, w, h = box
                 crop = Quartz.CGImageCreateWithImageInRect(frozen, ((x, y), (w, h)))
-                self.rec.save_shot(cg_to_pil(crop), secs)
+                path = self.rec.save_shot(cg_to_pil(crop), secs)
                 on_main(flash_screen)
                 self.app.status(f"Screenshots: {self.rec.shot_count}")
             except Exception as e:
                 notify("Meeting Transcriber", "Screenshot failed", str(e))
             self.app.refresh_bar()
+            if from_list:
+                self._show_list("shots", path.name if path else None)
 
         self.selector = screenshot.AreaSelector(screen, frozen, done)
         self.selector.show()
@@ -160,13 +171,16 @@ class RecordingController:
         self.app.bar.toggle_notes()
         self.app.refresh_bar()
 
-    def add_documents(self):
-        """Pick files to give the summary more context. They are copied into the meeting folder and read in the background."""
+    def add_documents(self, from_list: bool = False):
+        """Pick files to give the summary more context. They are copied into the meeting folder and read in the background.
+        Asked for from the list, the list comes back afterwards, scrolled to the new files."""
         if not self.rec.recording or self.rec.meeting is None:
             return
         meeting = self.rec.meeting
         paths, ocr_on = self._choose_documents(bool(self.app.cfg.documents_ocr))
         if not paths:
+            if from_list:
+                self._show_list("docs", None)
             return
         if ocr_on != bool(self.app.cfg.documents_ocr):
             try:
@@ -180,6 +194,8 @@ class RecordingController:
         if new:
             self.docs.submit(meeting, new)
         self.app.refresh_bar()
+        if from_list and self.rec.meeting is meeting:
+            self._show_list("docs", new[-1]["id"] if new else None)
 
     def _choose_documents(self, ocr_default: bool) -> tuple[list[str], bool]:
         """The file chooser (several files at once) with a "Read text in images (OCR)" box under the list."""

@@ -18,7 +18,7 @@ from .model import Settings
 LANGUAGES = {"auto", "id", "en"}
 COMPRESSION = {"aac", "flac", "off"}
 MODIFIER = r"<(?:ctrl|alt|shift|cmd)>"
-HOTKEYS = ("hotkey_record", "hotkey_screenshot", "hotkey_notes", "hotkey_documents", "hotkey_mute_mic", "hotkey_mute_system")  # global: must all differ
+HOTKEYS = ("hotkey_record", "hotkey_notes", "hotkey_screenshot", "hotkey_documents", "hotkey_mute_mic", "hotkey_mute_system")  # global: must all differ
 HOTKEY = re.compile(rf"^(?:{MODIFIER}\+)+(?:[a-z0-9]|<f(?:[1-9]|1[0-9]|20)>)$")
 MAX_PROMPT_CHARS = 20_000
 MAX_GROUPS, MAX_WORDS = 30, 200  # word groups, and words in one group

@@ -1,12 +1,19 @@
 """The App puts its parts together: build it with the system pieces (hotkeys, microphone, threads, timers) stubbed out, and
 check that what the bar asks for and what its buttons do reach the right part."""
 
+import base64
+import io
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from PIL import Image
+
 from meeting_transcriber.app import app as app_module
+from meeting_transcriber.app import recording_controller as recording_module
+from meeting_transcriber.meetings import documents
+from meeting_transcriber.meetings.meeting import Meeting
 from meeting_transcriber.settings import config
 from meeting_transcriber.settings.model import Settings
 
@@ -56,8 +63,77 @@ class Wiring(unittest.TestCase):
         self.assertEqual(p.overlay_tip("rec")["text"], "Start recording")
         self.assertEqual(p.overlay_tip("notes")["text"], "Take notes (while recording)")
         self.assertEqual(p.overlay_status(), {"jobs": [], "canRecord": True})
-        self.assertEqual(p.overlay_docs(), {"docs": []})
+        self.assertEqual(p.overlay_docs(), {"docs": [], "shots": [], "paused": False, "addKey": "⌃⌥D", "shotKey": "⌃⌥S"})
+        self.assertEqual(p.overlay_tip("doclist")["text"], "Documents & screenshots (while recording)")
         self.assertIn("settings", [i.get("id") for i in p.overlay_menu()])
+
+    def recording_with_screenshots(self, *seconds):
+        """Make the app think it is recording into a folder that holds a screenshot taken at each of `seconds`."""
+        rec = self.app.rec
+        meeting = Meeting(Path(tempfile.mkdtemp()))
+        meeting.shots_dir.mkdir()
+        for n in seconds:
+            Image.new("RGB", (590, 320), "white").save(meeting.shot_file(n))
+        rec.meeting, rec.shot_count = meeting, len(seconds)
+        rec.clock.start(1000.0)
+        rec.mic_first = rec.sys_first = None
+        return meeting
+
+    def test_the_list_names_each_screenshot_and_deletes_it_for_good(self):
+        p, meeting = self.app.presenter, self.recording_with_screenshots(250, 3725)
+        shots = p.overlay_docs()["shots"]
+        self.assertEqual([(s["id"], s["name"], s["meta"]) for s in shots],
+                         [("shot_00250.jpg", "Screenshot at 04:10", "590 × 320"), ("shot_03725.jpg", "Screenshot at 1:02:05", "590 × 320")])
+        self.assertTrue(shots[0]["src"].startswith("data:image/jpeg;base64,"))
+        self.assertEqual(p.state()["shotsCount"], 2)
+        self.assertEqual(p.overlay_tip("doclist")["text"], "Documents & screenshots · 2")
+        self.assertEqual(p.overlay_docs_file("shots", "shot_00250.jpg"), meeting.shot_file(250))
+        self.assertIsNone(p.overlay_docs_file("shots", "../meta.json"))  # only what is listed
+        with mock.patch.object(self.app, "refresh_bar"):
+            p.overlay_docs_action("delete_shot", "shot_00250.jpg")
+        self.assertEqual(meeting.shot_files(), [meeting.shot_file(3725)])
+        self.assertEqual(self.app.rec.shot_count, 1)
+
+    def test_a_thumbnail_keeps_the_shape_of_its_screenshot(self):
+        meeting = self.recording_with_screenshots()
+        for n, size in enumerate([(1600, 900), (300, 600), (900, 100), (30, 20)]):
+            Image.new("RGB", size, "white").save(meeting.shot_file(n))
+        sizes = [Image.open(io.BytesIO(base64.b64decode(s["src"].split(",")[1]))).size for s in self.app.presenter.overlay_docs()["shots"]]
+        self.assertEqual(sizes, [(192, 108), (54, 108), (216, 24), (162, 108)])  # as tall as the slot, unless that would be too wide
+
+    def test_a_screenshot_is_named_by_the_time_the_transcript_will_give_it(self):
+        self.recording_with_screenshots(250)
+        self.app.rec.mic_first = 1002.0  # the first sound came two seconds after record was pressed
+        self.assertEqual(self.app.presenter.overlay_docs()["shots"][0]["name"], "Screenshot at 04:08")
+
+    def test_a_document_still_waiting_to_be_copied_is_previewed_from_the_original(self):
+        meeting = self.recording_with_screenshots()
+        source = Path(tempfile.mkdtemp()) / "Agenda.txt"
+        source.write_text("one")
+        new, _ = documents.add(meeting, [source], 5, False)
+        p = self.app.presenter
+        self.assertEqual(p.overlay_docs_file("docs", new[0]["id"]), source)
+        self.assertEqual(p.overlay_tip("doclist")["text"], "Documents & screenshots · 0 of 1 document ready")
+
+    def test_the_buttons_under_the_list_ask_for_the_list_to_come_back(self):
+        p, a = self.app.presenter, self.app
+        with mock.patch.object(a.recording, "shot") as shot, mock.patch.object(a.recording, "add_documents") as add, mock.patch.object(a, "refresh_bar"):
+            p.overlay_docs_action("shot")
+            p.overlay_docs_action("add")
+        shot.assert_called_once_with(from_list=True)
+        add.assert_called_once_with(from_list=True)
+
+    def test_a_screenshot_taken_from_the_list_brings_it_back_even_when_cancelled(self):
+        a = self.app
+        self.recording_with_screenshots()
+        a.rec.clock = mock.Mock(paused=False, **{"elapsed.return_value": 12.0})
+        a.bar = mock.Mock()
+        with mock.patch.object(a.rec, "require_screen_access"), mock.patch.object(recording_module, "screenshot") as screen:
+            a.recording.shot(from_list=True)
+            done = screen.AreaSelector.call_args.args[2]
+            a.bar.docs.open.assert_not_called()  # not while you are choosing
+            done(None)
+        a.bar.docs.open.assert_called_once_with("shots", None)
 
     def test_a_button_reaches_its_controller(self):
         p, a = self.app.presenter, self.app

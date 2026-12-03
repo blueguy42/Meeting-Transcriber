@@ -1,16 +1,31 @@
   /* the documents list */
   .docs { width: 380px; padding: 12px 14px; display: flex; flex-direction: column; }
   .dh { display: flex; align-items: center; justify-content: space-between; margin: -2px -5px 6px 0; flex: none; }
-  .dh b { font-size: 13px; font-weight: 600; }
-  .dh .n { font-size: 12px; color: #a9aab4; margin-left: 8px; font-weight: 400; }
+  .dtabs { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: #1e1f24; flex: 1; margin-right: 8px; }
+  .dtab { flex: 1; height: 26px; padding: 0; border: 0; border-radius: 7px; background: transparent; display: flex; align-items: center; justify-content: center; gap: 6px;
+    font: 12px -apple-system, sans-serif; color: #a9aab4; white-space: nowrap; cursor: pointer; }
+  .dtab.hov { color: #fff; background: rgba(255,255,255,.07); }
+  .dtab.on { background: rgba(255,255,255,.16); color: #fff; font-weight: 600; }
+  .dtab i { font-style: normal; font-weight: 600; font-size: 11px; padding: 0 5px; border-radius: 7px; background: rgba(255,255,255,.12); color: #c9cad2; font-variant-numeric: tabular-nums; }
+  .dtab i.busy { background: #ffb340; color: #3a2400; }
   .rows { flex: 1; min-height: 0; overflow-y: scroll; margin-right: -10px; }  /* the 5px scrollbar gutter is always there: the rows end 5px past the card's padding, like the close button */
   .rows::-webkit-scrollbar { width: 5px; }
   .rows::-webkit-scrollbar-track { background: transparent; }
   .rows::-webkit-scrollbar-thumb { background: rgba(255,255,255,.3); border-radius: 3px; }
   .dr { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0 8px 6px; border-radius: 9px; }
-  .b, .x, .tr, .row { cursor: pointer; }
+  .b, .x, .tr, .row, .dr { cursor: pointer; }
+  .dr.hov, .dr.shown, .dr:has(.tr.hov) { background: rgba(255,255,255,.08); }
+  .dr.new { background: rgba(100,168,255,.18); }
+  .dr.s { align-items: center; }
+  .thumb { flex: none; width: 72px; height: 36px; display: flex; align-items: center; justify-content: center; }  /* the slot: every thumbnail is centred in it */
+  .pic { position: relative; display: flex; align-items: center; justify-content: center; min-width: 18px; min-height: 12px; border-radius: 6px; overflow: hidden;
+    border: 1px solid rgba(255,255,255,.16); background: #1e1f24; }  /* as big as the picture in it, which keeps its own shape */
+  .pic img { display: block; flex: none; max-width: 70px; max-height: 34px; }
+  .pic.none { width: 54px; height: 34px; }
+  .eye { position: absolute; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: center; justify-content: center; color: #fff; border-radius: inherit; }
+  .dr.hov .eye { display: flex; }
   .dr + .dr { margin-top: 2px; }
-  .ft { flex: none; width: 30px; height: 36px; border-radius: 6px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 4px; box-sizing: border-box; font: 700 9px -apple-system, sans-serif; letter-spacing: .02em; }
+  .ft { position: relative; flex: none; width: 30px; height: 36px; border-radius: 6px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 4px; box-sizing: border-box; font: 700 9px -apple-system, sans-serif; letter-spacing: .02em; }
   .ft.pdf { background: rgba(255,107,97,.18); color: #ff8a80; } .ft.docx { background: rgba(100,168,255,.2); color: #9dc0ff; } .ft.pptx { background: rgba(255,179,64,.2); color: #ffb340; }
   .ft.xlsx { background: rgba(48,209,88,.18); color: #7be495; } .ft.txt { background: rgba(255,255,255,.12); color: #c9cad2; } .ft.img { background: rgba(191,130,255,.2); color: #d1a8ff; }
   .dm { flex: 1; min-width: 0; }
@@ -22,6 +37,8 @@
   .tr { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #a9aab4; display: flex; align-items: center; justify-content: center; cursor: pointer; margin-top: -1px; }
   .tr.hov { background: rgba(255,69,58,.2); color: #ff6b61; }
   .dfoot { margin-top: 8px; flex: none; }
-  .dfoot .b { width: 100%; flex: none; }
+  .dfoot .b, .dfoot .bb { width: 100%; flex: none; }
+  .dfoot .k { margin-left: 8px; opacity: .6; font-weight: 400; }
+  .bb.off { box-sizing: border-box; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #8d8e98; background: rgba(255,255,255,.07); font-size: 12px; }
   .empty { padding: 22px 10px 14px; text-align: center; color: #a9aab4; font-size: 12.5px; line-height: 1.45; }
   .empty b { display: block; color: #fff; font-size: 13px; margin-bottom: 4px; }

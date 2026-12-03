@@ -422,6 +422,23 @@ class Recorder:
         self.shot_count += 1
         return path
 
+    def delete_shot(self, name: str) -> bool:
+        """Throw away one of this recording's screenshots (by file name): it never reaches the transcript or the summary."""
+        if not self.recording:
+            return False
+        path = next((p for p in self.meeting.shot_files() if p.name == name), None)
+        if path is None:
+            return False
+        path.unlink(missing_ok=True)
+        self.shot_count = max(self.shot_count - 1, 0)
+        return True
+
+    @property
+    def origin_delay(self) -> float:
+        """Seconds between pressing record and the first sound: screenshot file names count from the former, the transcript from the latter."""
+        firsts = [t for t in (self.mic_first, self.sys_first) if t]
+        return min(firsts) - self.t0 if firsts else 0.0
+
     def _close(self) -> None:
         """Stop everything that may be running. Safe to call twice and after a partial start."""
         self._stop_meta_saver()  # first: nothing may write into the folder once it is being finished or deleted

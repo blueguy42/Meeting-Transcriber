@@ -1,5 +1,6 @@
 """What the bar needs from the app: a few questions it asks and a few things it reports. The app's BarPresenter implements this."""
 
+from pathlib import Path
 from typing import Protocol
 
 
@@ -27,9 +28,13 @@ class BarHost(Protocol):
         or one in a finished meeting's speakers (arg is the speaker's label): "play" | "nextsample" | "rename" | "resummarize" | "namespeakers"."""
 
     def overlay_docs(self) -> dict:
-        """The documents list: {"docs": [...]}."""
+        """The list popup's two tabs: {"docs": [...], "shots": [...], "paused", "addKey", "shotKey"}."""
 
-    def overlay_docs_action(self, act: str, doc_id: str) -> None: ...
+    def overlay_docs_action(self, act: str, item_id: str | None = None) -> None:
+        """A button in the list: "delete" (a document) | "delete_shot" | "add" (documents) | "shot" (take a screenshot)."""
+
+    def overlay_docs_file(self, tab: str, item_id: str) -> Path | None:
+        """The file behind a row (tab: "docs" | "shots"), for the preview."""
 
     def overlay_notes_info(self) -> dict:
         """How the notes panel inserts the time: {"timeKey", "timeLabel"}."""

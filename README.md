@@ -8,7 +8,7 @@ into a written transcript (Indonesian and English) and asks Claude to write a ti
 items. You get a Word document and a text file, ready to share.
 
 <p align="center">
-  <img src="docs/screenshots/bar-states.png" alt="The floating bar: idle, recording, muted, the More menu, and with notes and documents" width="900">
+  <img src="docs/screenshots/bar-states.png" alt="The floating bar: idle, recording, muted, the More menu, and with notes, screenshots and documents" width="900">
 </p>
 
 | | |
@@ -30,7 +30,7 @@ items. You get a Word document and a text file, ready to share.
 1. [What you get](#what-you-get)
 2. [Get started](#get-started)
 3. [Everyday use](#everyday-use)
-   · [The bar](#the-bar) · [Screenshots](#taking-screenshots) · [Notes](#taking-notes) · [Documents](#adding-documents) · [After you stop](#after-you-stop) · [Naming the speakers](#naming-the-speakers) · [Summary styles](#summary-styles)
+   · [The bar](#the-bar) · [Screenshots](#taking-screenshots) · [Notes](#taking-notes) · [Documents](#adding-documents) · [The list](#the-list-of-documents-and-screenshots) · [After you stop](#after-you-stop) · [Naming the speakers](#naming-the-speakers) · [Summary styles](#summary-styles)
 4. [Where your files go](#where-your-files-go)
 5. [Settings](#settings)
 6. [Privacy and permissions](#privacy-and-permissions)
@@ -60,7 +60,7 @@ After every meeting, the app makes a folder containing:
 
 ```mermaid
 flowchart LR
-    A["<b>Record</b><br/>your mic + the other side's audio<br/>+ screenshots, notes, documents"]
+    A["<b>Record</b><br/>your mic + the other side's audio<br/>+ notes, screenshots, documents"]
     B["<b>Transcribe</b> (on your Mac)<br/>'Me' / 'Others' with timestamps"]
     C["<b>Summarize</b> (Claude)<br/>reads the transcript, your notes,<br/>the useful screenshots and documents"]
     D["<b>Word + Markdown summary</b><br/>folder renamed with the meeting title"]
@@ -135,17 +135,17 @@ Everything is controlled from a small bar on the edge of your screen. Hover a bu
 </p>
 
 From top to bottom: the **record** button with a timer, the two **mute** buttons, four buttons for adding context while you
-record (**screenshot, notes, add documents, documents list**; greyed out until you record), then **⋮ More**, **Hide** and **Quit**.
+record (**notes, screenshot, add documents, and the list of documents and screenshots**; greyed out until you record), then **⋮ More**, **Hide** and **Quit**.
 
 | I want to… | Do this |
 |---|---|
 | Start or stop a recording | The record button, or **Ctrl + Option + R**. Stopping also processes the meeting |
 | Mute my microphone | The mic button, or **Ctrl + Option + M** |
 | Mute the other people (system audio) | The speaker button, or **Ctrl + Option + N** |
-| Take a screenshot | The camera button, or **Ctrl + Option + S**: the screen freezes and you choose the area. See [Taking screenshots](#taking-screenshots) |
 | Take notes | The notes button, or **Ctrl + Option + T**. See [Taking notes](#taking-notes) |
+| Take a screenshot | The camera button, or **Ctrl + Option + S**: the screen freezes and you choose the area. See [Taking screenshots](#taking-screenshots) |
 | Add documents for context | The paperclip button, or **Ctrl + Option + D**. See [Adding documents](#adding-documents) |
-| See or remove the added documents | The documents button (a page with a corner) |
+| See, preview or delete what you added | The list button (two pages): a tab for documents, a tab for screenshots. See [The list](#the-list-of-documents-and-screenshots) |
 | Pick how the summary is written | **⋮ → Summary style** |
 | Switch groups of names and terms on or off | **⋮ → Names and terms** |
 | Transcribe a meeting again (new model, language or names) | **⋮ → Process a meeting → Transcribe…**, then pick its folder |
@@ -157,9 +157,9 @@ record (**screenshot, notes, add documents, documents list**; greyed out until y
 Shortcuts work in any app and need no extra permission. You can change them all in Settings → Shortcuts. If another app
 already uses a combination, you get a notification.
 
-**Tooltips.** Hovering a button shows what it does, beside the bar. While you are not recording, the screenshot, notes and
+**Tooltips.** Hovering a button shows what it does, beside the bar. While you are not recording, the notes, screenshot and
 documents tooltips say "(while recording)" and show no shortcut. The notes tooltip shows how many lines you have, and the
-documents tooltip how many documents are read. Tooltips float above every popup.
+list button's tooltip how many things are in the list (or how many documents are read so far). Tooltips float above every popup.
 
 <p align="center">
   <img src="docs/screenshots/tooltips.png" alt="Every tooltip: idle, recording, and other states" width="800">
@@ -244,6 +244,8 @@ into a still picture, dimmed a little, so what you see is exactly what gets save
   app, and only work in apps that describe their parts to macOS (many web pages and some apps do not). Without it you still
   get whole windows, and dragging always works.
 - If the area is too small to hold the two buttons, they sit just outside it, below or above.
+- Changed your mind about one? Delete it in the **Screenshots** tab of [the list](#the-list-of-documents-and-screenshots): it
+  never reaches the transcript or the summary.
 - With several screens, the one under your mouse freezes. The bar and its popups close while you choose, and the choosing
   window is not visible to people you share your screen with.
 - If the recording stops while you are choosing, the choice is cancelled.
@@ -303,17 +305,6 @@ agenda, slides, a report, a spreadsheet, a photo of a whiteboard.
   read at once; OCR carries on in the background, one file at a time, so recording is not slowed down.
 - A different file with the same name is kept too, as `name (2).pdf`. Adding the very same file twice is skipped (you get a
   notification). A meeting can have up to **30 documents**, each up to **100 MB**; OCR reads up to 300 pages or pictures per file.
-- The **documents button** carries a badge: a **blue number** (for example `3`) when every document has been read, or an
-  **amber `2/3`** (read so far, out of all) while some are still being read or could not be read.
-- Click it for the **list**: each file's type, when it was added, and its status (*Reading… 40%*, *Ready*, *No text found*,
-  *Couldn't read*). The **trash button** on a row deletes the document at once, with no questions: its copy, its text and its
-  timestamp are removed from the meeting folder. The list opens beside the bar and never grows taller than the bar; with
-  many documents it scrolls.
-
-<p align="center">
-  <img src="docs/screenshots/documents-list.png" alt="The documents list: reading, delete, empty, many documents, bar on the right" width="1000">
-</p>
-
 **How Claude uses them.** The documents are not pasted into the request. Claude gets a list with each document's name, type,
 when it was added (for example `[03:12]`) and a short preview, and the transcript has a marker `(document added: …)` at the
 moment each one was added. Claude then opens the ones that matter, by file path, to get names, terms, numbers and the agenda
@@ -323,6 +314,42 @@ Summarizing a meeting again uses its documents too.
 
 <p align="center">
   <img src="docs/screenshots/documents-summary.png" alt="The documents folder, the processing panel and what Claude receives" width="900">
+</p>
+
+### The list of documents and screenshots
+
+While you record, small numbers appear **under the list button**: your screenshots on the left (camera icon) and your
+documents on the right (page icon). Each appears once there is something to count. The documents number is **blue** when every
+document has been read, and **amber `2/3`** (read so far, out of all) while some are still being read or could not be read.
+
+Click the button for the list. It opens beside the bar with two tabs, and reopens on the one you used last:
+
+| | **Documents** | **Screenshots** |
+|---|---|---|
+| Each row shows | the file's type and name, when you added it, and its status (*Reading… 40%*, *Ready*, *No text found*, *Couldn't read*) | a thumbnail in the picture's own shape, *Screenshot at 12:34* (the same time as in the transcript) and its size |
+| The button at the bottom | **Add documents…** | **Take screenshot** (greyed while the recording is paused) |
+| The bin on a row deletes | the copy in the meeting folder, its text and its timestamp; your original is never touched | the picture |
+
+- **Click a row to preview it** with the Mac's Quick Look (what **Space** does in Finder): PDF, Word, PowerPoint, Excel, text
+  and pictures, also while a file is still being read. The list stays open: click another row to switch, and the same row,
+  **Esc** or the window's close button to close. **Open with …** in its title bar hands the file to its app. The preview closes
+  with the list, and like the bar it stays out of screenshots and screen shares unless you turned that on.
+- The preview window is **shaped like the file**: a picture or screenshot's own shape; the first page of a PDF or Word file,
+  the slide of a PowerPoint, the page the first Excel sheet is set to print on (upright A4 if it does not say); a landscape
+  window for text and Markdown. Something very tall or very flat gets a margin, so the title bar still fits.
+- Deleting happens at once, with no questions.
+- **Take screenshot** closes the list while you choose the area, then brings it back with the new picture marked (or unchanged,
+  if you cancel). **Add documents…** brings the list back too, scrolled to the new files.
+- The list never grows taller than the bar: with many rows they scroll, and the tabs and bottom button stay put.
+
+<p align="center">
+  <img src="docs/screenshots/documents-list.png" alt="The Documents tab: reading, delete, empty, many documents, bar on the right" width="1000">
+</p>
+<p align="center">
+  <img src="docs/screenshots/documents-screenshots.png" alt="The Screenshots tab: the list, a new screenshot marked, delete, empty, paused, many screenshots" width="1000">
+</p>
+<p align="center">
+  <img src="docs/screenshots/documents-preview.png" alt="Clicking a document or a screenshot opens its preview beside the list" width="900">
 </p>
 
 ### After you stop
@@ -518,7 +545,7 @@ appears as a group called *My words*.
 ### Summary styles and Shortcuts
 
 **Summary styles** is where you edit, create, rename or delete styles (a built-in style can be reset; your own can be renamed
-or deleted). **Shortcuts** holds the six global shortcuts (record, mute microphone, mute system audio, screenshot, notes, add
+or deleted). **Shortcuts** holds the six global shortcuts (record, mute microphone, mute system audio, notes, screenshot, add
 documents) and the one used inside the notes panel (insert the time). Click a box and press the combination you want; it
 needs at least one modifier key, and the global ones must all differ.
 
@@ -636,12 +663,15 @@ Run the tests with `.venv/bin/python -m unittest discover tests`. (The OCR tests
 ### How the interface works
 - The app is an `NSApplication` with no Dock icon and no menu bar item. Everything is the **floating bar** (`meeting_transcriber/bar/`):
   a non-activating `NSPanel` hosting `meeting_transcriber/web/overlay/` in a `WKWebView`. The tooltip, More menu, processing panel and
-  documents list are four more panels (`meeting_transcriber/web/popup/`), and the notes panel (`meeting_transcriber/web/notes/`) is the one that can take
+  list of documents and screenshots are four more panels (`meeting_transcriber/web/popup/`), and the notes panel (`meeting_transcriber/web/notes/`) is the one that can take
   the keyboard (key-capable but non-activating, so the meeting app stays in front).
 - Pages talk to Python through a `WKScriptMessageHandler` (no web server, no open port). The app pushes state to the pages as
   JSON. Because these panels are never the active window, WebKit does not report the mouse, so Python reads the pointer
   position (global and local mouse monitors, plus a 60 Hz poll while it is over a panel), tells the pages what is hovered and
   sets the pointing-hand cursor itself. Lists are updated in place, never redrawn under the pointer, so clicks are not lost.
+- The list's preview (`meeting_transcriber/bar/preview.py`) is the app's own non-activating panel holding Quick Look's `QLPreviewView`, rather than
+  the shared `QLPreviewPanel`, so it opens without taking the front from the meeting app and can be hidden from screenshots like the other panels.
+  `bar/shape.py` reads each file's width-to-height ratio, which sizes the window.
 - Panels are hidden from screenshots with `NSWindowSharingNone` (the *Show the bar in screenshots* setting rebuilds them).
   Tooltips float one level above popups, and the device-changed toast (`show_toast`, `meeting_transcriber/recording/device_toast.py` decides its wording) one above those.
   The recorder calls `on_device_change(track, device)` from its watcher threads; the app moves it to the main thread. The bar's position, hidden state and the notes panel size are kept in `overlay.json`
@@ -669,7 +699,7 @@ Run the tests with `.venv/bin/python -m unittest discover tests`. (The OCR tests
 - **Screenshots:** the display under the mouse is captured with Quartz at its real pixel resolution at the moment you press the
   button (`meeting_transcriber/recording/screenshot.py`), shown full screen in a borderless window (`AreaSelector`) where you choose the area, and only the
   chosen crop is scaled by `screenshot_scale` and saved as `shots/shot_<seconds>.jpg` (JPEG quality 80); the number is the time
-  the screen froze. The window is hidden from screen sharing (`NSWindowSharingNone`), sits above the bar, and hands the keyboard
+  the screen froze (the list and the transcript show it counted from the first sound: `origin_delay`). The window is hidden from screen sharing (`NSWindowSharingNone`), sits above the bar, and hands the keyboard
   back to the meeting app when it closes. A white flash confirms each added screenshot.
 - **Pause and cancel:** `Recorder.pause()` makes the microphone callback drop its frames and tells the helper to `MUTE` (it cannot stop
   writing); `resume()` restores the mute you had. At stop the paused stretches are cut out of `system.wav` (`cut_wav`), so both tracks are
@@ -885,7 +915,7 @@ through `processing` (`progress.py`, `control.py`).
 | Path | Purpose |
 |---|---|
 | `app/` | the running app. `app.py` owns what the parts share (settings, recorder, jobs, the bar), the hotkeys and quitting, and puts five parts together: `recording_controller.py` (record, pause, mute, screenshots, notes, documents), `processing_controller.py` (summarize / transcribe jobs: queue, pause, resume, cancel), `permission_controller.py` (macOS permission prompts), `speaker_controller.py` (the Speakers rows of a finished meeting: samples, renaming) and `bar_presenter.py` (what the bar shows and what its buttons do) |
-| `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs`; `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
+| `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs` (the list; `preview.py` is its Quick Look window, shaped by `shape.py`); `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
 | `meetings/` | `meeting.py` (`Meeting`: the one place that knows what a meeting folder holds and what each file is called), `speakers.py` (the other speakers' names: written into `transcript.md`, samples to listen to), `speaker_store.py` (`speakers.json` and the conversion of the older files), then what is in it: `notes.py` (`notes.txt`; panel in `web/notes.html`), `documents.py` (copying, the manifest, the background reader), `ocr.py` (Apple Vision), `audio.py` (the recorded tracks and shrinking them after transcribing) |
 | `recording/` | `recorder.py` (mic + system audio, pause, mute), `clock.py` (recording time without pauses), `wavtools.py`, `coreaudio.py`, `device_events.py`, `device_toast.py` and `device_watcher.py` (device changes, the toast wording, and noticing a switch when nothing is recording), `screen.py`, `screenshot.py` (choosing the area), `snap.py` (boxes to snap to), `flash.py` |
 | `transcription/` | `transcribe.py` (the whole flow), `models.py` (`ensure_model`: checks the model is complete, downloads it with progress), `analysis.py` (speech and echo detection), `decoding.py` (Whisper), `checkpoint.py` (resume after pause), `segments.py` (merging, labels, markers), `diarize.py` (telling the other people apart, sherpa-onnx) |

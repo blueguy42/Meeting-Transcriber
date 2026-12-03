@@ -114,6 +114,7 @@ class Bar:
         if flag == self.capturable:
             return
         self.capturable = flag
+        self.docs.preview.close()  # the next one is made with the new setting
         if flag:
             for surface in self._all_surfaces():
                 surface.set_capturable(True)
@@ -371,6 +372,7 @@ class Bar:
             self._drag(msg)
         elif op == "hit":
             self.items = [(str(i["id"]), float(i["x"]), float(i["y"]), float(i["w"]), float(i["h"])) for i in msg.get("items", [])]
+            self.docs.follow()
             self.pointer_moved()
         elif op == "tip_hide":
             self.tip.hide()

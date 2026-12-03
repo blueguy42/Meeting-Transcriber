@@ -72,10 +72,13 @@
     $("notes").setAttribute("aria-disabled", rec ? "false" : "true");
     for (const id of ["docadd", "doclist"]) { $(id).classList.toggle("off", !rec); $(id).setAttribute("aria-disabled", rec ? "false" : "true"); }
     $("doclist").classList.toggle("active", !!s.docsOpen);  // lit while its list is open
-    const db = $("docdot"), total = s.docsCount || 0, ready = s.docsReady || 0;
-    db.style.display = rec && total > 0 ? "flex" : "none";  // this meeting has documents
-    db.textContent = ready === total ? String(total) : ready + "/" + total;
-    db.classList.toggle("busy", ready !== total);
+    // under the list button: how many screenshots (left) and documents (right; amber "read/all" while some are being read)
+    const docs = s.docsCount || 0, ready = s.docsReady || 0, shots = rec ? s.shotsCount || 0 : 0;
+    const count = (id, n, text) => { $(id).style.display = n > 0 ? "flex" : "none"; $(id).lastElementChild.textContent = text; };
+    count("shotcount", shots, String(shots));
+    count("doccount", rec ? docs : 0, ready === docs ? String(docs) : ready + "/" + docs);
+    $("doccount").classList.toggle("busy", ready !== docs);
+    $("doclist").classList.toggle("counted", shots > 0 || (rec && docs > 0));  // the button grows to hold them
     $("ndot").style.display = rec && s.notesLines > 0 ? "block" : "none";  // this meeting has notes
     for (const [id, muted, what] of [["mic", s.micMuted, "microphone"], ["sys", s.sysMuted, "system audio"]]) {
       $(id).classList.toggle("muted", !!muted);

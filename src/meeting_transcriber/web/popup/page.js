@@ -23,11 +23,13 @@
     if (s.fresh || s.kind !== "menu") subOpen = 0;
     spec = { ...s, fresh: false };
     hov = null;
-    const scroll = wrap.querySelector(".rows"), keep = scroll ? scroll.scrollTop : 0;
+    const scroll = wrap.querySelector(".rows"), tabWas = wrap.querySelector(".card.docs"), keep = scroll && !(s.kind === "docs" && tabWas && tabWas.dataset.tab !== s.tab) ? scroll.scrollTop : 0;
     wrap.innerHTML = s.kind === "tip" ? renderTip(s) : s.kind === "toast" ? renderToast(s) : s.kind === "ctl" ? renderCtl(s) : s.kind === "menu" ? renderMenu(s) : s.kind === "docs" ? renderDocs(s) : renderStatus(s);
     if (s.kind === "menu") alignSubs();
     const again = wrap.querySelector(".rows");
     if (again && keep) again.scrollTop = keep;  // the list is redrawn every second while files are being read: stay where you were
+    const added = s.kind === "docs" && s.reveal && [...wrap.querySelectorAll(".dr")].find((r) => r.dataset.id === s.reveal);
+    if (added) added.scrollIntoView({ block: "nearest" });  // what you just added is in view
     report();
   };
 
@@ -67,7 +69,7 @@
       });
     }
     const rows = [];
-    wrap.querySelectorAll(".row, .b, .x, .tr, .cb, .th, .sp, .ib i").forEach((el, i) => {
+    wrap.querySelectorAll(".row, .b, .x, .tr, .cb, .th, .sp, .ib i, .dr, .dtab").forEach((el, i) => {
       el.dataset.hi = i;
       const card = el.closest(".card");
       if (!card || getComputedStyle(card).visibility === "hidden") return;
@@ -100,7 +102,7 @@
   };
 
   wrap.addEventListener("click", (e) => {
-    const row = e.target.closest(".row, .b, .x, .tr, .cb, .th, .sp, .ib i");
+    const row = e.target.closest(".row, .b, .x, .tr, .cb, .th, .sp, .ib i, .dr, .dtab");
     if (!row || !spec) return;
     if (spec.kind === "status" && row.dataset.tab) { toggleTab(Number(row.dataset.tab)); return; }
     if (spec.kind === "status" && row.dataset.spt) { toggleSpeakers(Number(row.dataset.spt)); return; }
