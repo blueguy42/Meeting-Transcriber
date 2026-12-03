@@ -11,10 +11,9 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import progress
+from . import estimate, progress
 
-# share of the overall progress ring each step covers (with no summary, transcribing takes the summary's share too)
-WEIGHTS = {"transcribe": 0.6, "summarize": 0.3, "save": 0.1, "naming": 0.0}
+CREEP_LIMIT = 0.95  # how far into its share a part that reports no progress moves while we wait for it
 FOLDER = re.compile(r"^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(?:-\d+)?(?: - (.+))?$")
 KEEP_DONE_SECONDS = 600  # a finished meeting stays in the panel this long unless you dismiss it
 
@@ -51,8 +50,9 @@ def _step(key: str, label: str, state: str = "todo") -> dict:
 
 
 class Tracker:
-    def __init__(self, labels: tuple[str, str], on_change=lambda: None):
+    def __init__(self, labels: tuple[str, str], on_change=lambda: None, clock=time.monotonic):
         self.labels = labels  # (microphone label, system audio label), e.g. ("Me", "Others")
+        self.clock = clock
         self.on_change = on_change
         self._jobs: list[dict] = []
         self._lock = threading.Lock()
@@ -60,7 +60,7 @@ class Tracker:
 
     # ---- worker side
     def add(self, folder: Path, summarize: bool, transcribe: bool = True, recorded: bool = True, notes: int = 0, diarize: bool = False,
-            documents: int = 0, reading: bool = False, mode: str = "full", naming: bool = False) -> int:
+            documents: int = 0, reading: bool = False, mode: str = "full", naming: bool = False, audio: float | None = None) -> int:
         steps = []
         if recorded:
             steps.append(_step("recorded", "Recorded", "done"))
@@ -83,7 +83,10 @@ class Tracker:
             steps.append(_step("save", "Saving files"))
         job = {"id": next(self._ids), "folder": str(folder), "name": display_name(folder.name), "when": when_text(folder.name), "state": "queued",
                "steps": steps, "diarize": bool(diarize and transcribe), "out": None, "error": "", "seen": False, "finished": 0.0,
-               "mode": mode, "paused_at": None, "note": "", "stopping": ""}  # mode: "full" | "transcribe" | "summarize" | "name"
+               "mode": mode, "paused_at": None, "note": "", "stopping": "",  # mode: "full" | "transcribe" | "summarize" | "name"
+               # for the percentage: the meeting's length (s), the speech bursts once counted, the part running now and how far it is
+               # (None: it does not say, so time tells), when it began, and the furthest the percentage has been
+               "audio": audio, "bursts": None, "documents": documents, "part": None, "part_at": None, "since": 0.0, "shown": 0.0}
         with self._lock:
             self._jobs.append(job)
         self.on_change()
@@ -98,6 +101,9 @@ class Tracker:
                 job["paused_at"] = None
             else:
                 self._advance(job, job["steps"][1]["key"] if job["steps"][0]["key"] == "recorded" else job["steps"][0]["key"])
+            step = next((s["key"] for s in job["steps"] if s["state"] == "now"), None)
+            if step is not None:  # (a resumed step starts its part again; the percentage waits until the work has caught up)
+                self._enter(job, "load" if step == "transcribe" else step, 0.0 if step == "readdocs" else None, again=True)
         self.on_change()
 
     def feed(self, job_id: int, msg: str) -> None:
@@ -106,10 +112,16 @@ class Tracker:
             return
         with self._lock:
             job = self._get(job_id)
-            if ev["kind"] == "transcribing":
+            if ev["kind"] == "speech":
+                job["bursts"] = {track: ev["bursts"].get(label, 0) for track, label in zip(estimate.TRACKS, self.labels)}
+            elif ev["kind"] == "transcribing":
                 step = self._advance(job, "transcribe")
                 if step is None:
                     return
+                track = estimate.TRACKS[self.labels.index(ev["label"])]
+                self._enter(job, track, ev["fraction"] or 0.0)
+                if track == "system" and (ev["fraction"] or 0) >= 1:  # what follows says nothing until it is well under way
+                    self._enter(job, "segment" if job["diarize"] else "write")
                 kids = step["children"]
                 seen_it = False
                 for c in kids:  # the tracks run one after the other: the ones before this label are finished
@@ -137,6 +149,7 @@ class Tracker:
                     for c in kids[1:]:  # the tracks wait for the model
                         c.update(state="todo", sub="Waiting")
                 model.update(state="now", sub=f"{ev['mb']} MB")
+                self._enter(job, "load", 0.0)  # (a download is not part of the percentage: how long it takes depends on the network)
             elif ev["kind"] in ("diarizing", "diarized"):
                 step = self._advance(job, "transcribe")
                 child = next((c for c in (step["children"] if step else []) if c["key"] == "diarize"), None)
@@ -147,19 +160,30 @@ class Tracker:
                         c.update(state="done", sub="")
                 if ev["kind"] == "diarized":
                     child.update(state="done", fraction=1.0, sub="Skipped" if ev["failed"] else "")
+                    self._enter(job, "write")
                 else:
+                    if ev["note"] == "Matching voices":
+                        self._enter(job, "match")
+                    elif ev["note"]:  # downloading a speaker model: wait
+                        self._enter(job, "segment", 0.0)
+                    else:
+                        self._enter(job, "voices", ev["fraction"])
                     child.update(state="now", fraction=ev["fraction"], sub=ev["note"] or f"{round(ev['fraction'] * 100)}%")
             elif ev["kind"] == "readdocs":
                 step = self._advance(job, "readdocs")
                 if step is not None:
                     step["sub"] = f"{ev['done']} of {ev['total']}"
+                    self._enter(job, "readdocs", ev["done"] / max(ev["total"], 1))
             elif ev["kind"] == "naming":
                 if any(st["key"] == "naming" for st in job["steps"]):  # (a summary run that has to name the speakers first has no such step)
                     self._advance(job, "naming")
+                    self._enter(job, "naming")
             elif ev["kind"] == "summarizing":
-                self._advance(job, "summarize")
+                if self._advance(job, "summarize") is not None:
+                    self._enter(job, "summarize")
             elif ev["kind"] == "docx":
-                self._advance(job, "save")
+                if self._advance(job, "save") is not None:
+                    self._enter(job, "save")
         self.on_change()
 
     # ---- pause / cancel (see control.py): the worker thread stops at its next progress report
@@ -172,6 +196,7 @@ class Tracker:
     def pause(self, job_id: int) -> None:
         with self._lock:
             job = self._get(job_id)
+            self._progress(job)  # the percentage stays where it is now
             now = next((s for s in job["steps"] if s["state"] == "now"), None)
             job.update(state="paused", stopping="", paused_at=now["key"] if now else None, note="")
             if now is not None:
@@ -298,35 +323,41 @@ class Tracker:
                 c.update(state="done", sub="")
         return hit
 
-    def _weights(self, job: dict) -> dict:
-        w = dict(WEIGHTS)
-        if any(s["key"] == "readdocs" for s in job["steps"]):
-            w["transcribe"] -= 0.05
-            w["readdocs"] = 0.05
-        if any(s["key"] == "naming" for s in job["steps"]):
-            w["transcribe"] -= 0.04
-            w["naming"] = 0.04
-        if not any(s["key"] == "summarize" for s in job["steps"]):
-            w["transcribe"] += w.pop("summarize")
-        return w
+    def _parts(self, job: dict) -> list[str]:
+        """The parts this run goes through, in order (see estimate): only they share the percentage."""
+        out = []
+        for s in job["steps"]:
+            if s["key"] == "transcribe":
+                out += ["load", *estimate.TRACKS, *(("segment", "voices", "match") if job["diarize"] else ()), "write"]
+            elif s["key"] != "recorded":
+                out.append(s["key"])
+        return out
+
+    def _enter(self, job: dict, part: str, fraction: float | None = None, again: bool = False) -> None:
+        """`part` is running, `fraction` of it done (None: it does not say). Parts only move forward, except `again` (resuming)."""
+        parts = self._parts(job)
+        if part not in parts:
+            return
+        if not again and job["part"] in parts and parts.index(part) < parts.index(job["part"]):
+            return  # (a late repeat of "100%" from a track that is done)
+        if again or part != job["part"] or (job["part_at"] is not None and fraction is None):
+            job["since"] = self.clock()
+        job["part"], job["part_at"] = part, fraction
 
     def _progress(self, job: dict) -> float:
+        """Each part's share is its share of the expected time. It never goes back, and stays under 100% until the job is done."""
         if job["state"] == "done":
             return 1.0
-        w, total = self._weights(job), 0.0
-        for s in job["steps"]:
-            share = w.get(s["key"], 0.0)
-            if s["state"] == "done":
-                total += share
-            elif s["state"] in ("now", "paused"):
-                if s["key"] == "transcribe":
-                    # a recording has two tracks; a track that never shows up leaves the ring at half until summarizing starts
-                    tracks = [c for c in s["children"] if c["key"] != "model"]  # the model download is not part of the ring
-                    part = min(1.0, sum(c.get("fraction", 0.0) if c["state"] != "done" else 1.0 for c in tracks) / max(len(tracks), 1))
-                else:
-                    part = 0.5
-                total += share * part
-        return round(min(total, 0.99), 3)
+        parts = self._parts(job)
+        if job["state"] == "active" and job["part"] in parts:
+            seconds = estimate.expected(job["audio"], job["bursts"], job["documents"])
+            total = sum(seconds[p] for p in parts) or 1.0
+            fraction = job["part_at"]
+            if fraction is None:
+                fraction = min((self.clock() - job["since"]) / max(seconds[job["part"]], 0.1), CREEP_LIMIT)
+            done = sum(seconds[p] for p in parts[: parts.index(job["part"])]) + seconds[job["part"]] * min(fraction, 1.0)
+            job["shown"] = max(job["shown"], min(done / total, 0.99))
+        return round(job["shown"], 3)
 
     def _stage(self, job: dict) -> str:
         if job["state"] in ("done", "failed", "queued", "paused", "cancelled"):

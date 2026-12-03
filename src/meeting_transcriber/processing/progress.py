@@ -18,6 +18,11 @@ def transcribing(label: str, fraction: float | None = None, bursts: int | None =
     return f"Transcribing {label}… {fraction:.0%}"
 
 
+def speech_found(counts: dict[str, int]) -> str:
+    """Said once, before the first track is transcribed: the speech bursts of every track."""
+    return "Speech found: " + "; ".join(f"{label}={n}" for label, n in counts.items())
+
+
 def reading_documents(done: int, total: int) -> str:
     return f"Reading documents… {done} of {total}"
 
@@ -46,7 +51,10 @@ SPEAKERS_FAILED = "Speakers were not told apart: "  # followed by the reason
 
 def parse(msg: str, labels: list[str]) -> dict | None:
     """-> {"kind": "transcribing", "label": ..., "fraction": 0..1 | None}, {"kind": "summarizing"}, {"kind": "docx"},
-    {"kind": "diarizing", "fraction": 0..1 | None, "note": str}, {"kind": "diarized", "failed": bool}, {"kind": "whisper", "mb": int} (the speech model is being downloaded) or None."""
+    {"kind": "diarizing", "fraction": 0..1 | None, "note": str}, {"kind": "diarized", "failed": bool}, {"kind": "whisper", "mb": int} (the speech model is being downloaded), {"kind": "speech", "bursts": {label: n}} or None."""
+    if msg.startswith("Speech found: "):
+        found = dict(part.rsplit("=", 1) for part in msg.removeprefix("Speech found: ").split("; ") if "=" in part)
+        return {"kind": "speech", "bursts": {label: int(found[label]) for label in labels if found.get(label, "").isdigit()}}
     m = re.fullmatch(r"Downloading the Whisper model… (\d+) MB", msg)
     if m:
         return {"kind": "whisper", "mb": int(m.group(1))}

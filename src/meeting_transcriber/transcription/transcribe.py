@@ -11,7 +11,7 @@ from ..meetings import speakers
 from ..meetings.audio import find_track
 from ..meetings.meeting import Meeting
 from ..processing.control import Stopped
-from ..processing.progress import SPEAKERS_FAILED, speakers_found, transcribing
+from ..processing.progress import SPEAKERS_FAILED, speakers_found, speech_found, transcribing
 from ..settings.model import Settings
 from .analysis import align, envelope, estimate_lags, FPS, is_echo, load_wav, muted_frames, SILENT_RMS, speech_regions, speech_threshold, SR, unmuted
 from .checkpoint import Checkpoint
@@ -97,6 +97,7 @@ def _transcribe_meeting(meeting: Meeting, cfg: Settings, progress, ck: Checkpoin
             progress(f"Ignored {len(regions[mine]) - len(kept)} mic burst(s) that were speaker echo")
         regions[mine] = kept
 
+    progress(speech_found({label: len(regions[label]) for label in tracks}))  # (how the percentage is shared out)
     segs: dict[str, list[dict]] = {mine: [], others: []}
     for label, (audio, offset) in tracks.items():
         progress(transcribing(label, bursts=len(regions[label])))

@@ -24,6 +24,14 @@ def naming_wanted_for_job(meeting, cfg) -> bool:
     return bool(cfg.name_speakers and cfg.diarize and config.find_claude(cfg))
 
 
+def meeting_seconds(meeting) -> float | None:
+    """The length of the recording, or None if the meeting does not say."""
+    try:
+        return float(meeting.read_meta()["duration"]) or None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 class ProcessingController:
     """Processing meetings: queueing a recording (or an existing meeting), running one at a time, and pausing, resuming, cancelling and repeating them."""
 
@@ -101,6 +109,7 @@ class ProcessingController:
             transcribe=not name_only and not from_transcript and not (summarize_only and meeting.has_transcript),
             recorded=not quick,  # an existing meeting: no "Recorded" step
             diarize=bool(cfg0.diarize),  # "Telling speakers apart" is a part of Transcribing
+            audio=meeting_seconds(meeting),  # (longer meetings give transcribing a larger share of the percentage)
             notes=notes_lines(meeting, cfg0),
             documents=n_docs,
             reading=reading,  # the summary also reads the notes you took (shown under "Summarizing")

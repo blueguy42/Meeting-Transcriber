@@ -332,6 +332,11 @@ microphone, the system audio (the other side), and, if you left it on in Setting
 said what among the other people. Then come summarizing (it says what it uses, for example *with your notes (4 lines) and 3
 documents*) and saving. When it is done you get **Summary** and **Folder** buttons. If something goes wrong, the panel says why.
 
+**The percentage follows the time.** Each step gets a part of it according to how long it should take for this meeting: a long
+meeting spends most of it transcribing, a short one mostly on Claude. A run that only names the speakers or only summarizes uses
+the whole 0–100% for that. Claude does not report how far it is, so during its steps the number climbs with the clock and waits
+just before the end of the step if it takes longer than usual. It is an estimate, not a countdown.
+
 **One tab per meeting.** The processing panel is a stack of tabs, newest on top: a status icon, the meeting's name, what it is doing
 ("Transcribing · 62%", "Waiting…", "Done · 15:42") and small icon buttons on the right. Click a tab to open it and see its steps
 (click it again to close it; only one is open at a time, and none is fine). The meeting being processed opens by itself until you open
@@ -698,6 +703,13 @@ export is ignored (it finishes), and one asked for during audio compression wait
 paused step (a pause during summarizing re-runs only the summary; one during naming the speakers names them and then summarizes only if the job was going to,
 `pipeline.after_transcript`, which *Process again* also uses after a job cancelled there).
 
+The percentage: `meeting_transcriber/processing/estimate.py` gives the expected seconds of every part of a run (reading the audio,
+each track, the three phases of telling speakers apart, writing, naming, summarizing, saving) from the meeting's length and, once
+`transcribe.py` has reported them, the number of speech bursts on each track. `jobs.py` shares 100% among the parts of that run in
+proportion. A part that reports progress is followed; one that does not creeps with the clock up to 95% of its share. The number
+never goes back, stands still while paused, and does not count model downloads. The speeds are medians from the logs of about 60
+meetings on one Apple silicon Mac (the 10 s per unread document is a guess); on another Mac or model only the pace is less even.
+
 Each track is cut into bursts of speech and each burst is transcribed on its own with mlx-whisper, with exact timestamps;
 silence is skipped. Mic bursts whose loudness envelope mirrors the system audio (speaker bleed) are dropped before and after
 transcription; the delay between the two tracks is measured every two minutes (`estimate_lags`: the tracks come from different clocks and drift apart, by 0.8 s over two
@@ -876,7 +888,7 @@ through `processing` (`progress.py`, `control.py`).
 | `meetings/` | `meeting.py` (`Meeting`: the one place that knows what a meeting folder holds and what each file is called), `speakers.py` (the other speakers' names: written into `transcript.md`, samples to listen to), `speaker_store.py` (`speakers.json` and the conversion of the older files), then what is in it: `notes.py` (`notes.txt`; panel in `web/notes.html`), `documents.py` (copying, the manifest, the background reader), `ocr.py` (Apple Vision), `audio.py` (the recorded tracks and shrinking them after transcribing) |
 | `recording/` | `recorder.py` (mic + system audio, pause, mute), `clock.py` (recording time without pauses), `wavtools.py`, `coreaudio.py`, `device_events.py`, `device_toast.py` and `device_watcher.py` (device changes, the toast wording, and noticing a switch when nothing is recording), `screen.py`, `screenshot.py` (choosing the area), `snap.py` (boxes to snap to), `flash.py` |
 | `transcription/` | `transcribe.py` (the whole flow), `models.py` (`ensure_model`: checks the model is complete, downloads it with progress), `analysis.py` (speech and echo detection), `decoding.py` (Whisper), `checkpoint.py` (resume after pause), `segments.py` (merging, labels, markers), `diarize.py` (telling the other people apart, sherpa-onnx) |
-| `processing/` | `pipeline.py` (the processing flow), `jobs.py` and `progress.py` (progress of the meetings being processed), `control.py` (pausing and cancelling; `Stopped` is raised from the progress reports) |
+| `processing/` | `pipeline.py` (the processing flow), `jobs.py` and `progress.py` (progress of the meetings being processed), `estimate.py` (how long each part should take), `control.py` (pausing and cancelling; `Stopped` is raised from the progress reports) |
 | `summary/` | `summarize.py` (the Claude summary), `name_speakers.py` (Claude names the speakers from the transcript, and checks its answer), `docx_export.py` (Word export) |
 | `settings/` | `model.py` (`Settings`: every setting, typed, with its default; the names are the keys of `config.toml`), `config.py` (reading and writing `config.toml`, and paths), `api.py` (validation and the settings window's operations), `window.py` (the window; page in `web/settings/`) |
 | `web/` | the pages shown in the bar's panels and the Settings window. One folder per page (`overlay`, `popup`, `notes`, `settings`): `<name>.html` with its `.css` and `.js` files beside it, in the order the page lists them (`popup` has one pair per popup: `tip`, `toast`, `ctl`, `menu`, `status`, `docs`); `shared/` holds what every page uses; `__init__.py` writes a page's files into its HTML so the web view can load it |

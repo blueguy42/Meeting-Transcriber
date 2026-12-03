@@ -61,7 +61,7 @@ class Flow(unittest.TestCase):
         tr = self.job()["steps"][1]
         self.assertEqual([(c["label"], c["state"], c["sub"]) for c in tr["children"]], [("Your mic", "done", ""), ("System audio", "now", "62%")])
         p1 = self.job()["progress"]
-        self.assertTrue(0.3 < p1 < 0.6, p1)
+        self.assertTrue(0.55 < p1 < 0.75, p1)  # a 45-minute meeting is assumed: your mic and 62% of the system audio are most of its expected time
         self.t.feed(self.id, progress.SUMMARIZING)
         self.assertEqual(self.job()["stage"], "summarizing")
         self.assertEqual(self.job()["steps"][1]["state"], "done")
