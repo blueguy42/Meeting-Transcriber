@@ -277,7 +277,11 @@ def separate(audio: np.ndarray, seg_model: Path, emb_model: Path, threads: int, 
             worker.wait()
             for t in threads_:
                 t.join(2)
-            worker.stdout.close()
+            for pipe in (worker.stdin, worker.stdout):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass  # (closing flushes what a killed worker will never read)
 
 
 def diarize(audio: np.ndarray, speakers: int = 0, progress=lambda msg: None) -> list[tuple[float, float, int]]:
