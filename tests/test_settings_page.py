@@ -129,6 +129,49 @@ class Page(InAFolder):
         self.assertFalse(self.js("document.getElementById('tooMany').hidden"))
         self.assertIn("won’t help speech recognition", self.js("document.getElementById('tooMany').textContent"))
 
+    def press(self, key):
+        self.js(f"document.getElementById('dlgInput').dispatchEvent(new KeyboardEvent('keydown', {{key: '{key}', bubbles: true, cancelable: true}}))")
+        self.pump(0.3)
+
+    def test_return_in_the_new_group_box_creates_the_group(self):
+        self.js("document.getElementById('newGroup').click()")
+        self.js("document.getElementById('dlgInput').value = 'Marketing'")
+        self.press("Enter")
+        self.assertFalse(self.js("document.getElementById('dlg').open"))
+        self.assertEqual([g["name"] for g in self.collect()["word_groups"]], ["My words", "Marketing"])
+
+    def test_return_in_an_empty_box_creates_nothing_and_other_keys_leave_it_open(self):
+        self.js("document.getElementById('newGroup').click()")
+        self.press("a")
+        self.assertTrue(self.js("document.getElementById('dlg').open"))
+        self.press("Enter")
+        self.assertEqual(len(self.collect()["word_groups"]), 1)
+
+    def hint(self):
+        return self.js("document.getElementById('diarizeHint').textContent")
+
+    def test_the_speaker_hint_follows_the_word_and_the_numbering_before_saving(self):
+        self.assertEqual(self.hint(), "Labels them Others 1, Others 2…")
+        self.js("const s = document.getElementById('others_numbering'); s.value = 'letters'; s.dispatchEvent(new Event('change'))")
+        self.assertEqual(self.hint(), "Labels them Others A, Others B…")
+        self.js("const i = document.getElementById('others_label'); i.value = 'Guest'; i.dispatchEvent(new Event('input'))")
+        self.js("const s2 = document.getElementById('others_numbering'); s2.value = 'roman'; s2.dispatchEvent(new Event('change'))")
+        self.assertEqual(self.hint(), "Labels them Guest I, Guest II…")
+        api.save_values(self.collect())
+        self.assertEqual((config.load().others_label, config.load().others_numbering), ("Guest", "roman"))
+        with self.assertRaises(ValueError):
+            api.save_values({"others_numbering": "greek"})
+
+    def test_options_that_need_another_are_greyed_out_and_keep_their_tick(self):
+        off = lambda i: self.js(f"document.getElementById('{i}').disabled")
+        self.assertFalse(off("documents_ocr"))
+        self.js("document.getElementById('use_documents').click()")
+        self.assertTrue(off("documents_ocr"))
+        self.assertTrue(self.collect()["documents_ocr"])
+        self.js("document.getElementById('diarize').click()")
+        self.assertTrue(off("others_numbering"))
+        self.assertFalse(off("others_label"))
+
     def test_the_model_list_names_the_default_and_keeps_a_full_model_name(self):
         self.assertIn("Claude Code default (Haiku)", self.js("document.getElementById('claude_model').options[0].textContent"))
         values = self.js("Array.from(document.getElementById('claude_model').options).map(o => o.value).join(' ')").split(" ")

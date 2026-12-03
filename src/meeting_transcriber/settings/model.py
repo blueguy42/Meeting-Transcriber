@@ -35,6 +35,7 @@ class Settings:
     name_speakers: bool = True  # Claude names the other speakers from the transcript, when it can prove a name
     my_label: str = "Me"
     others_label: str = "Others"
+    others_numbering: str = "numbers"  # how the other people are counted: "numbers" (Others 1), "letters" (Others A) or "roman" (Others I)
     # Show the floating bar in screenshots and screen shares (off: it is kept out of both).
     overlay_in_captures: bool = False
     hotkey_screenshot: str = "<ctrl>+<alt>+s"

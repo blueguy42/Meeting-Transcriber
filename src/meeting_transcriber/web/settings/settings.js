@@ -1,11 +1,20 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const FIELDS = ["language", "model", "compress_audio", "default_prompt", "my_label", "others_label",
+const FIELDS = ["language", "model", "compress_audio", "default_prompt", "my_label", "others_label", "others_numbering",
                 "meetings_dir", "claude_path"];
 const CHECKS = ["auto_summarize", "export_docx", "start_muted_mic", "start_muted_system", "diarize", "name_speakers", "overlay_in_captures", "use_notes", "use_documents", "documents_ocr"];
 for (let n = 1; n <= 12; n++) $("diarize_speakers").add(new Option(n === 1 ? "1 other person" : n + " other people", String(n)));
-const syncDiarize = () => { $("diarize_speakers").disabled = !$("diarize").checked; $("name_speakers").disabled = !$("diarize").checked; };
+const syncDiarize = () => { for (const id of ["diarize_speakers", "name_speakers", "others_numbering"]) $(id).disabled = !$("diarize").checked; };
 $("diarize").addEventListener("change", syncDiarize);
+const FIRST_TWO = { numbers: ["1", "2"], letters: ["A", "B"], roman: ["I", "II"] };
+function syncLabels() {  // the hint says what the transcript will say, as you type and choose (saved or not)
+  const word = $("others_label").value.trim() || "Others", [a, b] = FIRST_TWO[$("others_numbering").value] ?? FIRST_TWO.numbers;
+  $("diarizeHint").textContent = `Labels them ${word} ${a}, ${word} ${b}…`;
+}
+$("others_label").addEventListener("input", syncLabels);
+$("others_numbering").addEventListener("change", syncLabels);
+const syncOcr = () => { $("documents_ocr").disabled = !$("use_documents").checked; };  // (its tick is kept for when documents are on again)
+$("use_documents").addEventListener("change", syncOcr);
 
 let state = null;            // last snapshot from the app
 let currentPrompt = null;
@@ -38,6 +47,9 @@ function ask({ title, body = "", ok = "OK", input = null, danger = false }) {
     d.returnValue = ""; d.showModal(); if (input !== null) inp.focus();
   });
 }
+
+// Return in a dialog's text box means its main button (on its own the form would take the first button, Cancel)
+$("dlgInput").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("dlg").close("ok"); } });
 
 // ---- tabs
 const TABS = ["recording", "transcription", "summaries", "styles", "shortcuts"];
@@ -183,6 +195,8 @@ function fill(values) {
   for (const k of CHECKS) $(k).checked = !!values[k];
   $("diarize_speakers").value = String(values.diarize_speakers ?? 0);
   syncDiarize();
+  syncLabels();
+  syncOcr();
   groups = values.word_groups.map((g) => ({ ...g, words: [...g.words] }));
   if (openGroup >= groups.length) openGroup = -1;
   renderGroups();

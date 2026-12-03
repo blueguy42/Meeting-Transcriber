@@ -84,7 +84,7 @@
       <legend>Speakers</legend>
       <div class="row"><label>Other people</label>
         <div><label class="check"><input type="checkbox" id="diarize"> Tell their voices apart</label>
-        <div class="hint">Labels them Others 1, Others 2…</div></div></div>
+        <div class="hint" id="diarizeHint">Labels them Others 1, Others 2…</div></div></div>
       <div class="row"><label>Names</label>
         <div><label class="check"><input type="checkbox" id="name_speakers"> Find names automatically</label>
         <div class="hint">Claude reads the text. You can correct any name.</div></div></div>
@@ -94,10 +94,14 @@
     </fieldset>
 
     <fieldset>
-      <legend>Labels</legend>
-      <div class="row"><label for="my_label">You · unknown</label>
-        <div><div class="inline"><input type="text" id="my_label" maxlength="30" aria-label="Your label"><input type="text" id="others_label" maxlength="30" aria-label="Label for people without a name"></div>
-        <div class="hint">Your lines, and people without a name yet.</div></div></div>
+      <legend>Transcript labels</legend>
+      <div class="row"><label for="my_label">You · Everyone else</label>
+        <div class="labels">
+          <div class="mine"><input type="text" id="my_label" maxlength="30" aria-label="Your label"><div class="hint">Shown next to what you say.</div></div>
+          <div class="theirs"><div class="joined"><input type="text" id="others_label" maxlength="30" aria-label="Label for people without a name"><select id="others_numbering" aria-label="Numbering">
+            <option value="numbers">1, 2, 3</option><option value="letters">A, B, C</option><option value="roman">I, II, III</option></select></div>
+          <div class="hint">Shown until their name is known.</div></div>
+        </div></div>
     </fieldset>
 
   </section>
@@ -109,35 +113,33 @@
       <div class="row"><label>After recording</label>
         <div><label class="check"><input type="checkbox" id="auto_summarize"> Summarize automatically</label>
         <div class="hint">Off: you get the transcript only.</div></div></div>
+      <div class="row"><label>Word file</label>
+        <div><label class="check"><input type="checkbox" id="export_docx"> Also save as .docx</label></div></div>
       <div class="row"><label for="default_prompt">Style</label>
         <div><div class="inline"><select id="default_prompt"></select><button class="btn" id="editStyles">Edit styles…</button></div>
         <div class="hint">How the summary is written.</div></div></div>
-      <div class="row"><label>Word file</label>
-        <div><label class="check"><input type="checkbox" id="export_docx"> Also save as .docx</label></div></div>
     </fieldset>
 
     <fieldset>
       <legend>What Claude reads</legend>
-      <div class="row"><label>Always</label>
-        <div><label class="check"><input type="checkbox" checked disabled> Transcript and screenshots</label></div></div>
-      <div class="row"><label>Also</label>
+      <div class="row"><label>Include</label>
         <div><label class="check"><input type="checkbox" id="use_notes"> My meeting notes</label><label class="check"><input type="checkbox" id="use_documents"> Documents I add</label><label class="check sub"><input type="checkbox" id="documents_ocr"> Read text inside images</label>
         <div class="hint">Image text is read on your Mac.</div></div></div>
     </fieldset>
 
     <fieldset>
       <legend>Claude</legend>
-      <div class="row"><label for="claude_model">Model</label>
-        <div><select id="claude_model"></select>
-        <input type="text" id="claude_model_other" spellcheck="false" placeholder="Full model name" aria-label="Model name" hidden>
-        <div class="hint">Opus and Fable write better; Haiku is fastest.</div></div></div>
       <div class="row"><label>Claude Code</label>
         <div><div class="inline"><span id="claudeState"></span><button class="btn" id="claudeAuto" hidden>Find automatically</button><button class="btn" id="chooseClaude">Choose another…</button></div>
         <input type="hidden" id="claude_path">
         <div class="hint" id="claudeFound"></div></div></div>
+      <div class="row"><label for="claude_model">Model</label>
+        <div><select id="claude_model"></select>
+        <input type="text" id="claude_model_other" spellcheck="false" placeholder="Full model name" aria-label="Model name" hidden>
+        <div class="hint">Opus and Fable write better; Haiku is fastest.</div></div></div>
     </fieldset>
 
-    <div class="note">The transcript, screenshots and anything ticked above are sent to Claude.</div>
+    <div class="note">The transcript and screenshots are always sent to Claude, along with anything ticked above.</div>
   </section>
 
   <!-- ===== Summary styles: the editor ===== -->

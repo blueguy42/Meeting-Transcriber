@@ -376,7 +376,7 @@ is done. If nothing arrives for 5 minutes you are told to check your internet co
 ### Naming the speakers
 
 The app tells the other people on a call apart by their voices, but a voice has no name: the transcript says "Others 1",
-"Others 2"… So that you can tell who is who, two things help.
+"Others 2"… (or "Others A", "Others I", as you set in Settings). So that you can tell who is who, two things help.
 
 **Claude names the ones it has proof for.** Right after transcribing, Claude reads the transcript (text only, no audio) and names a
 speaker only when the transcript itself shows the name: someone introduces themselves ("Budi here"), is addressed and answers ("Dina,
@@ -399,8 +399,8 @@ finishes; for any other one use **⋮ → Process a meeting → Name speakers…
   <img src="docs/screenshots/speakers-rename.png" alt="The Speakers row in a finished meeting's tab: collapsed, open, listening to a sample, the name dialog, saved, and updating the summary" width="900">
 </p>
 
-- Switch the Claude step off with **Settings → Transcription → Speakers → Name them from the transcript**. It needs Claude Code and
-  *Tell them apart* to be on; without them the speakers simply stay "Others N".
+- Switch the Claude step off with **Settings → Transcription → Speakers → Find names automatically**. It needs Claude Code and
+  *Tell their voices apart* to be on; without them the speakers simply stay "Others N".
 - If the recording was deleted, the play buttons are dimmed; the written line stays.
 - The names are written into `transcript.md`, so the summary, the Word file and the MCP tools all use them. The meeting folder also keeps `speakers.json`:
   which voice every line came from (so giving two voices the same name can be undone) and the history of the names (every proof Claude offered,
@@ -481,10 +481,11 @@ you save it, the window offers **Restart now**.
 | Speech → Language | Detects Indonesian or English as people speak, or forces one | automatic |
 | Speech → Quality | "Best" (Large v3) is the most accurate; "Faster" (turbo) is about 4× faster but slightly less accurate | best |
 | Names and terms | Words to spell correctly, in groups (see below) | none |
-| Speakers → Other people | Tells the other people apart by voice (Others 1, Others 2…). Runs on your Mac | on |
+| Speakers → Other people | Tells the other people apart by voice (Others 1, Others 2…; the hint follows your labels below). Runs on your Mac | on |
 | Speakers → Names | Claude reads the transcript and names the people it finds proof for (text only; needs Claude Code) | on |
 | Speakers → How many | Worked out from each meeting. Only set it if the app still merges or splits someone | automatic |
-| Labels → You · unknown | How lines are tagged: your own microphone (put your name here if you like) and speakers whose name is not known yet. Must differ | Me / Others |
+| Transcript labels → You | The label on what you say, from your own microphone (put your name here if you like) | Me |
+| Transcript labels → Everyone else | The word for people whose name is not known yet (must differ from yours), and how they are counted: 1, 2, 3, or A, B, C, or I, II, III. Counts for new transcripts; meetings you already have keep their labels until you transcribe them again | Others · 1, 2, 3 |
 
 **Names and terms** are the people, products and jargon you want spelled right. Make a group for each team, client or project
 (**+ New group**), add its words, and tick the groups that fit your meetings. You can also tick them from the bar with **⋮ → Names and
@@ -501,13 +502,13 @@ appears as a group called *My words*.
 | Setting | What it does | Default |
 |---|---|---|
 | Summary → After recording | Summarize automatically with Claude. If off, the app only transcribes | on |
-| Summary → Style | The style used for summaries | default |
 | Summary → Word file | Also save each summary as `.docx` | on |
+| Summary → Style | The style used for summaries | default |
 | What Claude reads → My meeting notes | Send the notes you took to Claude with the transcript (the transcript and screenshots are always sent) | on |
 | What Claude reads → Documents I add | Give Claude the documents you added (a list with previews; it opens the ones that matter) | on |
-| What Claude reads → Read text inside images | Whether the file chooser's *Read text in images (OCR)* box starts ticked | on |
-| Claude → Model | Claude Code's default (shown by name), `fable`, `opus`, `sonnet`, `haiku`, the other names Claude Code accepts, or a full model name. Claude Code cannot list what your plan includes; a model it refuses shows up as a failed summary | default |
+| What Claude reads → Read text inside images | Whether the file chooser's *Read text in images (OCR)* box starts ticked. Greyed out while documents are off | on |
 | Claude → Claude Code | Where the `claude` command is. Found automatically; **Choose another…** to point at a different one | automatic |
+| Claude → Model | Claude Code's default (shown by name), `fable`, `opus`, `sonnet`, `haiku`, the other names Claude Code accepts, or a full model name. Claude Code cannot list what your plan includes; a model it refuses shows up as a failed summary | default |
 
 ### Summary styles and Shortcuts
 
@@ -736,14 +737,14 @@ since the recording started, status, progress, a 300-character preview) and one 
   summary waits for it. Deleting a document cancels its reading and removes the copy, the text and the entry.
 
 ### How speaker names work
-- Voices are separated first (`transcription/diarize.py`), giving "Others 1…" by how much each talks. `processing/pipeline.py:name_the_speakers` then runs once the
+- Voices are separated first (`transcription/diarize.py`), giving "Others 1…" (or A, B / I, II: `meetings/numbering.py`) by how much each talks. `processing/pipeline.py:name_the_speakers` then runs once the
   transcript is written: it puts back the names the user chose (`speakers.apply_saved`; Claude's are dropped and asked for again) and, if *Name them from
   the transcript* is on, Claude Code is found and there are other speakers, `summary/name_speakers.py` sends the transcript as text (`claude -p`, **no tools allowed**,
   so nothing in a transcript can make it read or run anything) and asks for JSON. `check()` keeps only what passes: the speaker exists, the name is allowed (never
   the user's own label), and its `evidence` is a piece of a real transcript line; two speakers with the same name get neither unless Claude lists them as the same
   person. A failure only logs "Speaker names skipped" and never fails the meeting.
-- Everything about the speakers is in the meeting's `speakers.json` (`meetings/speaker_store.py` describes it), each fact once: `label` (voice 2 is "Others 2"), `lines`
-  (runs of consecutive lines by one voice, each line keyed by its second and a hash of its words; written by `transcribe.py` while every line still says "Others N"), `history`
+- Everything about the speakers is in the meeting's `speakers.json` (`meetings/speaker_store.py` describes it), each fact once: `label` and, when not 1, 2, 3, `numbering` (voice 2 is "Others 2" or "Others B"; voices are always stored as numbers), `lines`
+  (runs of consecutive lines by one voice, each line keyed by its second and a hash of its words; written by `transcribe.py` while every line still has its raw label), `history`
   (`transcribed`: the voices found; `claude`: model, every proposal with all its proof and why it was `unused`, merges, people; `set`: your change; `claude_failed`) and
   `summary_stale`. The current names, who chose them, the proof on hover, whether Claude has looked and the people to suggest are all read off the history, never stored beside it:
   your choice beats Claude's, and transcribing again keeps only your names, for voices still there. `transcript.md` is rewritten with the names line by line, keeping timestamps,
@@ -792,6 +793,7 @@ All keys of `config.toml` (the Settings window edits the same file in place):
 | `word_groups` | `[]` | names/terms to spell correctly (in the transcript and in the summary), in groups: `[{name = "Team", on = true, words = ["Budi"]}]`. An older `vocabulary = [...]` list is read as one ticked group and replaced when settings are saved |
 | `diarize`, `diarize_speakers` | `true`, `0` | tell the other people apart; `0` = work out how many, or a number up to 12 |
 | `my_label`, `others_label` | `Me`, `Others` | speaker names in the transcript; must differ |
+| `others_numbering` | `"numbers"` | how the other people are counted: `"numbers"` (Others 1), `"letters"` (Others A) or `"roman"` (Others I) |
 | `compress_audio` | `"aac"` | `"flac"` or `"off"` |
 | `auto_summarize` | `true` | `false` = transcribe only |
 | `export_docx` | `true` | also write `summary.docx` with every summary |

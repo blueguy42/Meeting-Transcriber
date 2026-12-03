@@ -21,6 +21,7 @@
 # Labels in the transcript for your mic vs. everyone else (system audio).
 # my_label = "Me"
 # others_label = "Others"
+# others_numbering = "numbers"  # "numbers" (Others 1), "letters" (Others A) or "roman" (Others I)
 
 # screenshot_scale = 100         # percent of the screen's real pixel width (100 = full size)
 # auto_summarize = true          # summarize when a recording stops (false = transcript only)

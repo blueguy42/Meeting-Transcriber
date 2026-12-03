@@ -2,6 +2,7 @@
 
     {"version": 2,
      "label": "Others",                     voice 2 is "Others 2" in this meeting; voice 0 is a single, unnumbered "Others"
+     "numbering": "letters" | "roman",      only if the voices are counted A, B or I, II ("Others B"); without it, 1, 2, 3
      "lines": [[2, ["5:9276247bd8", ...]]], runs of consecutive transcript lines by one voice ("second:hash of the words")
      "history": [...],                      oldest first; each entry is one of:
          {"time", "transcribed": [voices]}                       a transcript was written afresh
@@ -25,6 +26,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from . import numbering
 from .meeting import Meeting
 
 log = logging.getLogger(__name__)
@@ -41,40 +43,46 @@ def empty(label: str) -> dict:
     return {"version": VERSION, "label": label, "lines": [], "history": []}
 
 
-def voice_of(raw: str, label: str) -> int | None:
-    """'Others 3' -> 3, 'Others' -> 0, anything else -> None."""
-    m = re.fullmatch(rf"{re.escape(label)}(?: (\d+))?", raw)
-    return None if not m else int(m.group(1) or 0)
+def style(doc: dict) -> str:
+    """How this meeting's voices are counted (see numbering)."""
+    return doc.get("numbering") or numbering.DEFAULT
 
 
-def raw_of(voice: int, label: str) -> str:
-    return f"{label} {voice}" if voice else label
+def voice_of(raw: str, label: str, style: str = numbering.DEFAULT) -> int | None:
+    """'Others 3' -> 3 (so is 'Others C' where voices are lettered), 'Others' -> 0, anything else -> None."""
+    if raw == label:
+        return 0
+    return numbering.read(raw[len(label) + 1:], style) if raw.startswith(label + " ") else None
 
 
-def who(raw: str, label: str) -> dict:
+def raw_of(voice: int, label: str, style: str = numbering.DEFAULT) -> str:
+    return f"{label} {numbering.write(voice, style)}" if voice else label
+
+
+def who(raw: str, label: str, style: str = numbering.DEFAULT) -> dict:
     """How an event refers to a raw label."""
-    voice = voice_of(raw, label)
+    voice = voice_of(raw, label, style)
     return {"label": raw} if voice is None else {"voice": voice}
 
 
-def _raw(ref: dict, label: str) -> str | None:
-    return raw_of(ref["voice"], label) if "voice" in ref else ref.get("label")
+def _raw(ref: dict, doc: dict) -> str | None:
+    return raw_of(ref["voice"], doc["label"], style(doc)) if "voice" in ref else ref.get("label")
 
 
 # ---- what follows from the history
 def names(doc: dict) -> dict[str, dict]:
     """The names as they stand: {raw label: {"name", "by": "claude" | "user", "evidence"?, "at"?}}. A name you chose is never replaced by
     Claude's; transcribing again keeps only your names, for the voices that are still there."""
-    label, out = doc["label"], {}
+    label, counted, out = doc["label"], style(doc), {}
     for event in doc["history"]:
         if "transcribed" in event:
-            there = {raw_of(v, label) for v in event["transcribed"]}
+            there = {raw_of(v, label, counted) for v in event["transcribed"]}
             out = {raw: e for raw, e in out.items() if e["by"] == "user" and raw in there}
         elif "claude" in event:
             for p in event["claude"].get("proposals", []):
                 if p.get("unused") or "voice" not in p:
                     continue
-                raw = raw_of(p["voice"], label)
+                raw = raw_of(p["voice"], label, counted)
                 if out.get(raw, {}).get("by") == "user":
                     continue
                 entry = {"name": p["name"], "by": "claude"}
@@ -85,7 +93,7 @@ def names(doc: dict) -> dict[str, dict]:
                         entry["at"] = proof[1]
                 out[raw] = entry
         elif "set" in event:
-            raw = _raw(event["set"], label)
+            raw = _raw(event["set"], doc)
             if event["set"].get("name"):
                 out[raw] = {"name": event["set"]["name"], "by": "user"}
             else:
@@ -110,14 +118,14 @@ def people(doc: dict) -> list[str]:
 
 def line_pairs(doc: dict) -> list[tuple[str, str]]:
     """[(line key, raw label)] in transcript order."""
-    return [(key, raw_of(voice, doc["label"])) for voice, keys in doc["lines"] for key in keys]
+    return [(key, raw_of(voice, doc["label"], style(doc))) for voice, keys in doc["lines"] for key in keys]
 
 
-def runs(pairs: list[tuple[str, str]], label: str) -> list:
+def runs(pairs: list[tuple[str, str]], label: str, style: str = numbering.DEFAULT) -> list:
     """[(line key, raw label)] -> runs of consecutive lines by one voice."""
     out: list = []
     for key, raw in pairs:
-        voice = voice_of(raw, label)
+        voice = voice_of(raw, label, style)
         if voice is None:
             continue
         if out and out[-1][0] == voice:
@@ -141,6 +149,8 @@ def _write(path: Path, doc: dict) -> None:
         return json.dumps(x, ensure_ascii=False, separators=(",", ":"))
 
     parts = [f'"version":{VERSION}', f'"label":{compact(doc["label"])}']
+    if style(doc) != numbering.DEFAULT:
+        parts.append(f'"numbering":{compact(doc["numbering"])}')
     for key in ("lines", "history"):
         body = ",\n".join(compact(x) for x in doc[key])
         parts.append(f'"{key}":[\n{body}\n]' if body else f'"{key}":[]')

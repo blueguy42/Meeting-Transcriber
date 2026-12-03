@@ -42,7 +42,7 @@ def tell_speakers_apart(segs: list, audio: np.ndarray, offset: float, others: st
         if not diarize.available():
             raise RuntimeError("the sherpa-onnx package is not installed (pip install sherpa-onnx)")
         turns = diarize.diarize(audio, cfg.diarize_speakers, progress)
-        out = label_speakers(segs, turns, offset, others)
+        out = label_speakers(segs, turns, offset, others, cfg.others_numbering)
         progress(speakers_found(others, len({s["speaker"] for s in out})))
         return out
     except Stopped:

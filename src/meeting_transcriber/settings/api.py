@@ -10,6 +10,7 @@ import re
 import shutil
 from pathlib import Path
 
+from ..meetings.numbering import STYLES
 from ..transcription.prompt import PROMPT_ROOM
 from . import config
 from .model import Settings
@@ -29,7 +30,7 @@ RESTART_ONLY = ("start_muted_mic", "start_muted_system")  # read when the app op
 
 # keys the window may read/write
 EDITABLE = [
-    "language", "model", "word_groups", "my_label", "others_label", "compress_audio", "export_docx",
+    "language", "model", "word_groups", "my_label", "others_label", "others_numbering", "compress_audio", "export_docx",
     "auto_summarize", "default_prompt", "hotkey_record", "hotkey_screenshot",
     "hotkey_mute_mic", "hotkey_mute_system", "hotkey_notes", "hotkey_notes_time", "use_notes", "hotkey_documents", "use_documents", "documents_ocr", "start_muted_mic", "start_muted_system", "diarize", "diarize_speakers", "name_speakers", "meetings_dir",
     "screenshot_scale", "claude_path", "claude_model", "overlay_in_captures",
@@ -118,6 +119,10 @@ def _check(key: str, v):
         v = text(120)
         if not re.fullmatch(r"[\w.\-]+/[\w.\-]+", v) and not Path(v).expanduser().exists():
             raise ValueError("model must look like owner/name (a Hugging Face repo) or be a folder.")
+        return v
+    if key == "others_numbering":
+        if v not in STYLES:
+            raise ValueError("others_numbering must be numbers, letters or roman.")
         return v
     if key == "word_groups":
         return _word_groups(v)

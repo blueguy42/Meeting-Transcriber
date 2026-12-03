@@ -22,7 +22,7 @@ MAX_PROOFS = 8  # proof lines taken from Claude per speaker
 MAX_REPLY = 20000  # characters of Claude's answer kept in the meeting's speaker log
 
 PROMPT = """You are given the transcript of a meeting. Lines look like `[hh:mm:ss] Speaker: text`.
-"{mine}" is the person who recorded the meeting. The other people are labelled "{others} 1", "{others} 2" and so on by a program that
+"{mine}" is the person who recorded the meeting. The other people are labelled "{one}", "{two}" and so on by a program that
 tells voices apart. Your job: work out the real name of a labelled speaker, but ONLY when the transcript itself proves it. Proof is
 one of these:
 - the speaker introduces themselves ("Budi here", "this is Dina from finance");
@@ -33,8 +33,8 @@ on their own. If you are not sure, leave the speaker out. Never rename "{mine}".
 clearly the same person (then list them under "same").
 
 Answer with ONLY this JSON, nothing else:
-{{"speakers": [{{"label": "{others} 1", "name": "Budi", "evidence": ["<a short piece copied exactly from a transcript line that proves it>", "<another, from another line>"]}}],
-  "same": [["{others} 1", "{others} 4"]],
+{{"speakers": [{{"label": "{one}", "name": "Budi", "evidence": ["<a short piece copied exactly from a transcript line that proves it>", "<another, from another line>"]}}],
+  "same": [["{one}", "{four}"]],
   "people": ["Budi", "Dina", "Rina"]}}
 "evidence" lists every line that proves the name (up to 8), the strongest first.
 "people" lists every PERSON named in the transcript, spelled as in the transcript (not products, companies, places or other terms), including people who
@@ -167,7 +167,8 @@ def name_speakers(meeting: Meeting, cfg: Settings) -> dict[str, dict]:
     labels = speakers.raw_labels(meeting, cfg)
     if not labels:
         return {}
-    stdin = PROMPT.format(mine=cfg.my_label, others=cfg.others_label) + _context(meeting, cfg) + "Transcript:\n" + meeting.transcript_file.read_text()
+    one, two, four = (speakers.raw_label(meeting, cfg, n) for n in (1, 2, 4))  # as this transcript writes them
+    stdin = PROMPT.format(mine=cfg.my_label, one=one, two=two, four=four) + _context(meeting, cfg) + "Transcript:\n" + meeting.transcript_file.read_text()
     cmd = [claude, "-p"]  # text in, text out: no tool is allowed, so nothing in the transcript can make it read or run anything
     if cfg.claude_model:
         cmd += ["--model", cfg.claude_model]

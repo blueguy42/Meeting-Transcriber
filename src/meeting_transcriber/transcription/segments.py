@@ -3,6 +3,7 @@
 import difflib
 import re
 
+from ..meetings import numbering
 from ..meetings.meeting import Meeting
 
 TITLE_STOP = {"dan", "yang", "untuk", "dengan", "and", "the", "for", "with", "of", "to", "in"}
@@ -74,8 +75,8 @@ def fmt_ts(sec: float) -> str:
     return f"{sec // 3600:02d}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
 
 
-def label_speakers(segs: list[dict], turns: list, offset: float, base: str) -> list[dict]:
-    """Rename `base` to "<base> 1", "<base> 2"... by who talks most during each segment. turns: (start, end, speaker)
+def label_speakers(segs: list[dict], turns: list, offset: float, base: str, style: str = numbering.DEFAULT) -> list[dict]:
+    """Rename `base` to "<base> 1", "<base> 2"... (or A, B / I, II: see numbering) by who talks most during each segment. turns: (start, end, speaker)
     in track time (seconds from the start of the track); the segments' times also include the track's offset."""
     if len({s for _, _, s in turns}) < 2:
         return segs  # one voice: no point numbering it
@@ -94,7 +95,7 @@ def label_speakers(segs: list[dict], turns: list, offset: float, base: str) -> l
             near = min(turns, key=lambda t: max(t[0] - b, a - t[1], 0.0))
             who = near[2] if max(near[0] - b, a - near[1], 0.0) <= 2.0 else None
         if who is not None:
-            seg["speaker"] = f"{base} {who + 1}"
+            seg["speaker"] = f"{base} {numbering.write(who + 1, style)}"
     return segs
 
 

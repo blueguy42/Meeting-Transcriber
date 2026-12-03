@@ -1,7 +1,7 @@
 """Who the other people in a meeting are: their names, and the transcript lines that carry them.
 
-The transcript writes the speakers the voice separation found as "Others 1", "Others 2"... (the *raw labels*, numbered by how
-much they talk). Names for them are given by Claude (from the transcript) or by you, whose choice a later run never changes, and
+The transcript writes the speakers the voice separation found as "Others 1", "Others 2"... (or A, B / I, II: the *raw labels*,
+counted by how much they talk). Names for them are given by Claude (from the transcript) or by you, whose choice a later run never changes, and
 transcript.md is rewritten with them. What that rewriting would lose is kept in speakers.json (see speaker_store.py): which voice every
 line came from, so two speakers given one name stay two and a name can be taken back, and the history of Claude's answers and your changes.
 """
@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from ..settings.model import Settings
-from . import speaker_store as store
+from . import numbering, speaker_store as store
 from .meeting import Meeting
 
 LINE = re.compile(r"^\[(\d+):(\d\d):(\d\d)\] ([^:\n]+): (.*)$")
@@ -21,16 +21,19 @@ SAMPLES = 3  # how many samples a speaker offers
 MAX_NAME = 40
 
 
-def _label(meeting: Meeting, cfg: Settings) -> str:
-    """The word the raw labels of this meeting start with: the one it was transcribed with, else the setting."""
+def scheme(meeting: Meeting, cfg: Settings) -> tuple[str, str]:
+    """How this meeting's raw labels are made: (the word, how they are counted), as it was transcribed. For a meeting nothing is
+    recorded about, the word of the setting counted 1, 2, 3 (every such meeting is from before there was a choice)."""
     doc = store.load(meeting, cfg.others_label)
-    return doc["label"] if doc["lines"] or doc["history"] else cfg.others_label
+    return (doc["label"], store.style(doc)) if doc["lines"] or doc["history"] else (cfg.others_label, numbering.DEFAULT)
+
+
+def raw_label(meeting: Meeting, cfg: Settings, voice: int) -> str:
+    return store.raw_of(voice, *scheme(meeting, cfg))
 
 
 
 
-def _raw_pattern(meeting: Meeting, cfg: Settings) -> re.Pattern:
-    return re.compile(rf"^{re.escape(_label(meeting, cfg))}( \d+)?$")
 
 
 def parse_line(line: str) -> tuple[float, str, str] | None:
@@ -70,10 +73,10 @@ def raw_labels(meeting: Meeting, cfg: Settings) -> list[str]:
     """The other people's raw labels in this transcript ("Others 1"...), in order, named or not."""
     names = saved(meeting)
     seen = {s for _, s, _ in lines(meeting)}
-    pattern = _raw_pattern(meeting, cfg)
-    out = [s for s in seen if pattern.match(s)] + [raw for raw, e in names.items() if e.get("name") in seen]
+    made = scheme(meeting, cfg)
+    out = [s for s in seen if store.voice_of(s, *made) is not None] + [raw for raw, e in names.items() if e.get("name") in seen]
     out += [raw for raw in line_labels(meeting, cfg) if raw]
-    return sorted(dict.fromkeys(out), key=lambda s: (int(re.search(r"\d+$", s).group()) if re.search(r"\d+$", s) else 0, s))
+    return sorted(dict.fromkeys(out), key=lambda s: (store.voice_of(s, *made) or 0, s))
 
 
 def shown_name(names: dict, raw: str) -> str:
@@ -91,7 +94,7 @@ def line_labels(meeting: Meeting, cfg: Settings) -> list[str | None]:
     record: dict[str, list[str]] = {}
     for key, raw in store.line_pairs(store.load(meeting, cfg.others_label)):
         record.setdefault(key, []).append(raw)
-    names, pattern = saved(meeting), _raw_pattern(meeting, cfg)
+    names, made = saved(meeting), scheme(meeting, cfg)
     out = []
     for t, speaker, text in lines(meeting):
         if speaker == cfg.my_label:
@@ -102,22 +105,22 @@ def line_labels(meeting: Meeting, cfg: Settings) -> list[str | None]:
             out.append(known.pop(0))
             continue
         owners = [raw for raw, e in names.items() if e.get("name") == speaker]
-        out.append(speaker if pattern.match(speaker) else owners[0] if len(owners) == 1 else None)
+        out.append(speaker if store.voice_of(speaker, *made) is not None else owners[0] if len(owners) == 1 else None)
     return out
 
 
-def _runs(meeting: Meeting, labels: list[str | None], label: str) -> list:
-    return store.runs([(_key(t, text), raw) for (t, _s, text), raw in zip(lines(meeting), labels) if raw], label)
+def _runs(meeting: Meeting, labels: list[str | None], doc: dict) -> list:
+    return store.runs([(_key(t, text), raw) for (t, _s, text), raw in zip(lines(meeting), labels) if raw], doc["label"], store.style(doc))
 
 
 def record_lines(meeting: Meeting, cfg: Settings) -> None:
     """A transcript has just been written (every line still carries its raw label): remember which voice each line came from."""
     doc = store.prepare(meeting, cfg.others_label)
-    doc["label"] = cfg.others_label
-    pattern = re.compile(rf"^{re.escape(cfg.others_label)}( \d+)?$")
-    labels = [s if pattern.match(s) else None for _t, s, _x in lines(meeting)]
-    doc["lines"] = _runs(meeting, labels, doc["label"])
-    doc["history"].append({"time": store.now(), "transcribed": sorted({store.voice_of(r, doc["label"]) for r in labels if r})})
+    doc["label"], doc["numbering"] = cfg.others_label, cfg.others_numbering
+    made = (cfg.others_label, cfg.others_numbering)
+    labels = [s if store.voice_of(s, *made) is not None else None for _t, s, _x in lines(meeting)]
+    doc["lines"] = _runs(meeting, labels, doc)
+    doc["history"].append({"time": store.now(), "transcribed": sorted({store.voice_of(r, *made) for r in labels if r})})
     store.save(meeting, doc)
 
 
@@ -154,7 +157,7 @@ def _add(meeting: Meeting, cfg: Settings, entry: dict) -> None:
     labels = line_labels(meeting, cfg)  # (as things stand, before any name changes)
     doc = store.prepare(meeting, cfg.others_label)
     if not doc["lines"]:  # a meeting from before the record: keep what can still be told, before it gets harder
-        doc["lines"] = _runs(meeting, labels, doc["label"])
+        doc["lines"] = _runs(meeting, labels, doc)
     old = store.names(doc)
     doc["history"].append({"time": store.now(), **entry})
     names = store.names(doc)
@@ -175,7 +178,7 @@ def rename(meeting: Meeting, cfg: Settings, raw: str, name: str) -> None:
     current = saved(meeting).get(raw)
     if (not name and current is None) or (current and current["name"] == name and current["by"] == "user"):
         return  # nothing to change
-    _add(meeting, cfg, {"set": {**store.who(raw, _label(meeting, cfg)), "name": name}})
+    _add(meeting, cfg, {"set": {**store.who(raw, *scheme(meeting, cfg)), "name": name}})
 
 
 def add_claude_run(meeting: Meeting, cfg: Settings, run: dict) -> None:
@@ -191,7 +194,7 @@ def note_failure(meeting: Meeting, cfg: Settings, code: int, error: str) -> None
 
 def who(meeting: Meeting, cfg: Settings, raw: str) -> dict:
     """How the history refers to a raw label of this meeting."""
-    return store.who(raw, _label(meeting, cfg))
+    return store.who(raw, *scheme(meeting, cfg))
 
 
 def mark_summary_current(meeting: Meeting) -> None:

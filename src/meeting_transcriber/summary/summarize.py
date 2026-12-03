@@ -21,7 +21,7 @@ is on screen (slides, docs, numbers, names) to improve the notes. Lines like `(M
 `(Me unmuted)` mean that side was deliberately not recorded for that stretch: nothing is missing
 by mistake, so don't mention it in the notes. Likewise `(Recording paused)` / `(Recording resumed)` mark a pause: the time in between was
 not recorded and is not counted, so the next line follows on directly.
-"Others 1", "Others 2" and so on are different people on the call (numbered by how much they talk, not by name):
+"Others 1", "Others 2" and so on (or "Others A", "Others I") are different people on the call (in order of how much they talk, not by name):
 treat each as one person and use names from the conversation where you can.
 
 Screenshot selection: the user may take screenshots impulsively, so judge each one. Use and embed
