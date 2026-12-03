@@ -194,6 +194,54 @@ class Popups(unittest.TestCase):
             self.assertEqual(bar.surface.panel.alphaValue(), 1.0)
             self.assertEqual(sys.getswitchinterval(), interval)
 
+    def drag(self, dx, dy):
+        self.bar._drag({"phase": "start"})
+        self.bar._drag({"phase": "move", "dx": dx, "dy": dy})
+        released = self.bar.frame().origin.x
+        self.bar._drag({"phase": "end"})
+        return released
+
+    def test_letting_go_of_a_drag_glides_to_the_nearer_edge(self):
+        bar = self.bar
+        bar._reduce_motion = lambda: False
+        v = bar.visible_frame()
+        for hidden, margin in ((False, 24), (True, 0)):
+            bar.side = "right"
+            bar.set_hidden(hidden, animate=False)
+            pump(0.4)
+            bar._place()
+            released = self.drag(-v.size.width * 0.7, 20)  # most of the way across: the left edge is nearer
+            glide = bar._morph
+            pump(0.15)
+            self.assertTrue(glide.moving)
+            self.assertEqual((bar.side, bar.surface.panel.alphaValue()), ("left", 0.0))
+            self.assertNotAlmostEqual(released, v.origin.x + margin, delta=50)
+            pump(0.9)
+            self.assertIsNone(bar._morph)
+            self.assertEqual(bar.surface.panel.alphaValue(), 1.0)
+            self.assertAlmostEqual(bar.frame().origin.x, v.origin.x + margin, delta=1)
+
+    def test_hiding_during_a_glide_lets_it_arrive_first(self):
+        bar = self.bar
+        bar._reduce_motion = lambda: False
+        self.drag(-200, 0)
+        glide = bar._morph
+        pump(0.1)
+        bar.set_hidden(True)
+        self.assertTrue(glide.done)
+        pump(1.2)
+        self.assertTrue(bar.hidden)
+        self.assertIsNone(bar._morph)
+        self.assertEqual(round(bar.frame().size.width), 42)
+
+    def test_with_reduce_motion_a_dropped_bar_jumps_to_the_edge(self):
+        bar = self.bar
+        bar._reduce_motion = lambda: True
+        self.drag(-200, 0)
+        self.assertIsNone(bar._morph)
+        v = bar.visible_frame()
+        self.assertAlmostEqual(bar.frame().origin.x + bar.frame().size.width, v.origin.x + v.size.width - 24, delta=1)
+
     def test_showing_without_animation_is_immediate_for_the_panels_that_need_the_bar(self):
         bar = self.bar
         bar._reduce_motion = lambda: False

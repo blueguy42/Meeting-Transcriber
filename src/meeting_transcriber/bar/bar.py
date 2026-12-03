@@ -11,7 +11,7 @@ from ..settings import config
 from .constants import GAP, MARGIN, MOVE_MASK, OPS, POPUP_PAD, STATUS_LEVEL
 from .docs import DocsPopup
 from .menu import MenuPopup
-from .morph import Slide
+from .morph import Glide, Slide
 from .notes import NotesPopup
 from .status import StatusPopup
 from .stop_menu import StopMenuPopup
@@ -39,7 +39,7 @@ class Bar:
         self._size = (64, 330)
         self._bar_h = 328.0  # the full bar's height: the hidden tab sits at its vertical middle
         self._origin0 = None  # where the bar was when a drag started (None: not dragging)
-        self._morph = None  # the hide / show animation that is running (a morph.Slide; None: none)
+        self._morph = None  # the movement that is running (a morph.Slide or morph.Glide; None: none)
         self.state = {}  # what the app last told the bar
         self.items = []  # the toolbar buttons (id, x, y, w, h) in the bar page's coordinates
         self.hover = None  # the button the pointer is on
@@ -157,6 +157,8 @@ class Bar:
         unless it is not on screen, or macOS has Reduce Motion on, or the caller needs the final size at once."""
         if hidden == self.hidden and (animate or self._morph is None):
             return
+        if isinstance(self._morph, Glide):  # still on its way to the edge: it gets there first
+            self.end_slide()
         turned = hidden != self.hidden
         self.hidden = hidden
         self.close_popups()
@@ -181,7 +183,7 @@ class Bar:
             return False
 
     def end_slide(self) -> None:
-        """Stop a hide / show animation where it ends: the real bar, in place."""
+        """Stop a movement where it ends: the real bar, in place."""
         slide, self._morph = self._morph, None
         if slide is None:
             return
@@ -288,7 +290,7 @@ class Bar:
         return NSMakeRect(x, v.origin.y + v.size.height - top - h, w, h)
 
     def _place(self) -> None:
-        """Put the panel on its edge (while it slides, the slide does this)."""
+        """Put the panel on its edge (while it moves, the movement does this)."""
         if self._morph is not None:
             return
         self.surface.panel.setFrame_display_(self.target_frame(), True)
@@ -321,9 +323,22 @@ class Bar:
             self.top = v.origin.y + v.size.height - (f.origin.y + f.size.height)
             if self.hidden:  # the stored top is the full bar's; a hidden tab is centred on it
                 self.top -= (self._bar_h - f.size.height) / 2
-            self._place()
             self.save()
+            self._settle(f)
+
+    def _settle(self, released) -> None:
+        """Let go of a drag: travel from there to the place on the edge (unless Reduce Motion is on)."""
+        there = self.target_frame()
+        far = abs(there.origin.x - released.origin.x) + abs(there.origin.y - released.origin.y)
+        if far < 2 or not self.surface.visible or self._reduce_motion():
+            self._place()
             self.update(self.state)  # the side may have changed
+            return
+        self.items, self.hover = [], None
+        self._morph = Glide(self, released)
+        self.surface.eval("window.__setHover && window.__setHover(null)")  # a lit tab must not be in the picture
+        self.update(self.state)  # the new side, before it is pictured
+        self._morph.begin()
 
     def _show_ghost(self) -> None:
         """Preview where the bar (or tab) will land if you let go now: the nearer edge, at the height being dragged to."""

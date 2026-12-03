@@ -2,7 +2,7 @@
 
 import unittest
 
-from meeting_transcriber.bar.morph import BOUNCE, MOST, bounce, duration, knots, pose_at, rest_pose, smooth
+from meeting_transcriber.bar.morph import BOUNCE, GLIDE, MOST, bounce, duration, glide_at, glide_duration, knots, pose_at, rest_pose, smooth
 
 BAR = rest_pose(False, 24.0, 500.0, 64.0, 588.0)
 TAB = rest_pose(True, 0.0, 500.0, 42.0, 105.0)
@@ -57,6 +57,28 @@ class Movement(unittest.TestCase):
             moments = knots(hiding, step, True)
             self.assertEqual((moments[0], moments[-1]), (0.0, duration(hiding)))
             self.assertEqual(moments, sorted(set(moments)))
+
+
+class Gliding(unittest.TestCase):
+    """Letting go of a drag: a straight line from the pointer to the edge, on the same curve."""
+
+    def test_it_goes_from_where_you_let_go_to_the_edge_and_bounces_by_a_few_points(self):
+        released = {**rest_pose(True, 300.0, 700.0, 42.0, 105.0), "tail": 0.0}
+        docked = rest_pose(True, 0.0, 300.0, 42.0, 105.0)
+        total = glide_duration(500.0)  # (300 across, 400 down)
+        seen = [glide_at(released, docked, total * i / 500) for i in range(501)]
+        for pose, end in ((seen[0], released), (seen[-1], docked)):
+            for key, value in end.items():
+                self.assertAlmostEqual(pose[key], value, msg=key)
+        past = max(((released["gap"] - p["gap"]) ** 2 + (released["y"] - p["y"]) ** 2) ** 0.5 for p in seen) - 500.0
+        self.assertAlmostEqual(past, BOUNCE["glide"], delta=0.05)
+        for p in seen:  # a straight line
+            self.assertAlmostEqual((p["gap"] - 300.0) * -400.0, (p["y"] - 700.0) * -300.0, places=6)
+        self.assertEqual({(p["w"], p["h"]) for p in seen}, {(42.0, 105.0)})
+
+    def test_longer_ways_take_a_little_longer_within_limits(self):
+        self.assertEqual((glide_duration(0), glide_duration(5000)), GLIDE)
+        self.assertLess(glide_duration(100), glide_duration(400))
 
 
 if __name__ == "__main__":

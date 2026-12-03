@@ -193,7 +193,8 @@ buttons (there are no keyboard shortcuts for these, so they can't be hit by acci
   <img src="docs/screenshots/recording-controls.png" alt="Hovering Stop shows Pause and Cancel; the paused bar; the cancel question; what pause does to the audio" width="900">
 </p>
 
-**Move it.** Drag the bar by its grip or any empty part. A dashed preview shows which screen edge it will snap to. It
+**Move it.** Drag the bar by its grip or any empty part. A dashed preview shows which screen edge it will snap to. When
+you let go, it glides there with the same soft bounce as hiding and showing (instantly with **Reduce motion** on). It
 remembers where you left it. Menus and popups open on the side facing the middle of the screen.
 
 **Hide it.** The arrow near the bottom collapses the bar into a slim tab that still shows the timer, progress and mute
@@ -203,11 +204,12 @@ state. Click the tab to bring the bar back, or drag it elsewhere.
   <img src="docs/screenshots/hidden.png" alt="The collapsed tab on the left and right edges" width="600">
 </p>
 
-The bar does not just vanish. It closes up around its middle, with the buttons gathering there, and swipes into the screen
-edge as the tab; clicking the tab does the reverse, swiping out and then opening up while the buttons spread out. The two
-steps flow into each other, and each eases in, goes a little too far and settles back, like a soft bounce (about half a
-second in all). It stays smooth while a meeting is being processed. If you click again while it is moving, it turns around.
-If macOS has **Reduce motion** turned on (System Settings → Accessibility → Display), the change is instant.
+The bar does not just vanish. It closes up around its middle, with the buttons gathering there, and swipes into the
+screen edge as the tab; clicking the tab does the reverse, swiping out and then opening up while the buttons spread out.
+The two steps flow into each other, and each eases in, goes a little too far and settles back, like a soft bounce (about
+a third of a second). It stays smooth while a meeting is being processed. If you click again while it is moving, it
+turns around. If macOS has **Reduce motion** turned on (System Settings → Accessibility → Display), the change is
+instant.
 
 <p align="center">
   <img src="docs/screenshots/hidden-animation.png" alt="Hiding in five steps: the bar closes up, the buttons gather in the middle, it swipes into the edge as the tab; showing is the reverse; plus the rules for clicks, popups and Reduce motion" width="900">
@@ -677,6 +679,8 @@ Run the tests with `.venv/bin/python -m unittest discover tests`. (The OCR tests
   Tooltips float one level above popups, and the device-changed toast (`show_toast`, `meeting_transcriber/recording/device_toast.py` decides its wording) one above those.
   The recorder calls `on_device_change(track, device)` from its watcher threads; the app moves it to the main thread. The bar's position, hidden state and the notes panel size are kept in `overlay.json`
   next to `config.toml`.
+- Letting go of a drag uses the same machinery (`morph.Glide`): the real panel jumps to its place, invisible, and the stand-in carries a picture of it from where
+  the pointer left it along a straight line on the same curve (`glide_at`; `GLIDE` sets the time, longer for longer ways). Clicking it, or hiding, ends it at once.
 - Hiding and showing the bar is animated by Core Animation on a stand-in (`bar/morph.py`), because resizing a web view frame by frame stutters: the window and
   the page repaint separately, at 60 Hz, and each step waits for the app's main thread. `Bar.set_hidden` starts a `Slide`: it snapshots the bar's page, covers the bar
   with a click-through-where-empty panel holding the rounded shell as a layer and the snapshot inside, makes the real panel invisible, switches it to the other layout
@@ -922,7 +926,7 @@ through `processing` (`progress.py`, `control.py`).
 | Path | Purpose |
 |---|---|
 | `app/` | the running app. `app.py` owns what the parts share (settings, recorder, jobs, the bar), the hotkeys and quitting, and puts five parts together: `recording_controller.py` (record, pause, mute, screenshots, notes, documents), `processing_controller.py` (summarize / transcribe jobs: queue, pause, resume, cancel), `permission_controller.py` (macOS permission prompts), `speaker_controller.py` (the Speakers rows of a finished meeting: samples, renaming) and `bar_presenter.py` (what the bar shows and what its buttons do) |
-| `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs` (the list; `preview.py` is its Quick Look window, shaped by `shape.py`); `morph.py` animates hiding and showing; `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
+| `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs` (the list; `preview.py` is its Quick Look window, shaped by `shape.py`); `morph.py` animates hiding, showing and the glide after a drag; `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
 | `meetings/` | `meeting.py` (`Meeting`: the one place that knows what a meeting folder holds and what each file is called), `speakers.py` (the other speakers' names: written into `transcript.md`, samples to listen to), `speaker_store.py` (`speakers.json` and the conversion of the older files), then what is in it: `notes.py` (`notes.txt`; panel in `web/notes.html`), `documents.py` (copying, the manifest, the background reader), `ocr.py` (Apple Vision), `audio.py` (the recorded tracks and shrinking them after transcribing) |
 | `recording/` | `recorder.py` (mic + system audio, pause, mute), `clock.py` (recording time without pauses), `wavtools.py`, `coreaudio.py`, `device_events.py`, `device_toast.py` and `device_watcher.py` (device changes, the toast wording, and noticing a switch when nothing is recording), `screen.py`, `screenshot.py` (choosing the area), `snap.py` (boxes to snap to), `flash.py` |
 | `transcription/` | `transcribe.py` (the whole flow), `models.py` (`ensure_model`: checks the model is complete, downloads it with progress), `analysis.py` (speech and echo detection), `decoding.py` (Whisper), `checkpoint.py` (resume after pause), `segments.py` (merging, labels, markers), `diarize.py` (telling the other people apart, sherpa-onnx; `diarize_worker.py` is the process its models run in) |
