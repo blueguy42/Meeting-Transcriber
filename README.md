@@ -215,6 +215,14 @@ instant.
   <img src="docs/screenshots/hidden-animation.png" alt="Hiding in five steps: the bar closes up, the buttons gather in the middle, it swipes into the edge as the tab; showing is the reverse; plus the rules for clicks, popups and Reduce motion" width="900">
 </p>
 
+**Open it.** When the app starts, the bar comes in the other way round: the small tab slides in from the edge, runs a
+little past its place, and opens up into the bar on the same curve. A bar you left hidden just slides in as the tab. With
+**Reduce motion** on it just appears.
+
+<p align="center">
+  <img src="docs/screenshots/open-animation.png" alt="Opening: the small tab slides in from the edge and opens up into the bar; a bar left hidden just slides in" width="900">
+</p>
+
 **Quit it.** The power button at the bottom quits the app (after asking, if you are recording or a meeting is still being
 processed). The bar closes up into the same small tab as when you hide it, but away from the edge, draws back a little
 and slides off the screen on the same curve; then the app ends. With **Reduce motion** on it just disappears.
@@ -687,6 +695,8 @@ Run the tests with `.venv/bin/python -m unittest discover tests`. (The OCR tests
   Tooltips float one level above popups, and the device-changed toast (`show_toast`, `meeting_transcriber/recording/device_toast.py` decides its wording) one above those.
   The recorder calls `on_device_change(track, device)` from its watcher threads; the app moves it to the main thread. The bar's position, hidden state and the notes panel size are kept in `overlay.json`
   next to `config.toml`.
+- So does opening (`morph.Entrance`, from `Bar.enter()` the first time): the panel waits invisible until its page says it is ready, is pictured as the tab and as
+  the bar, then `arrive_pose` brings it in. If the page never answers, the bar simply appears after 4 s.
 - So does quitting (`morph.Exit`, from `App.quit` through `Bar.leave(done)`): `depart_pose` plays the bounce backwards on the way off the screen, and `done` (which
   stops a recording and ends the app) is called whatever happens to the animation, after 1.5 s at the latest.
 - Letting go of a drag uses the same machinery (`morph.Glide`): the real panel jumps to its place, invisible, and the stand-in carries a picture of it from where
@@ -936,7 +946,7 @@ through `processing` (`progress.py`, `control.py`).
 | Path | Purpose |
 |---|---|
 | `app/` | the running app. `app.py` owns what the parts share (settings, recorder, jobs, the bar), the hotkeys and quitting, and puts five parts together: `recording_controller.py` (record, pause, mute, screenshots, notes, documents), `processing_controller.py` (summarize / transcribe jobs: queue, pause, resume, cancel), `permission_controller.py` (macOS permission prompts), `speaker_controller.py` (the Speakers rows of a finished meeting: samples, renaming) and `bar_presenter.py` (what the bar shows and what its buttons do) |
-| `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs` (the list; `preview.py` is its Quick Look window, shaped by `shape.py`); `morph.py` animates hiding, showing, the glide after a drag and leaving on quit; `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
+| `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs` (the list; `preview.py` is its Quick Look window, shaped by `shape.py`); `morph.py` animates opening, hiding, showing, the glide after a drag and leaving on quit; `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
 | `meetings/` | `meeting.py` (`Meeting`: the one place that knows what a meeting folder holds and what each file is called), `speakers.py` (the other speakers' names: written into `transcript.md`, samples to listen to), `speaker_store.py` (`speakers.json` and the conversion of the older files), then what is in it: `notes.py` (`notes.txt`; panel in `web/notes.html`), `documents.py` (copying, the manifest, the background reader), `ocr.py` (Apple Vision), `audio.py` (the recorded tracks and shrinking them after transcribing) |
 | `recording/` | `recorder.py` (mic + system audio, pause, mute), `clock.py` (recording time without pauses), `wavtools.py`, `coreaudio.py`, `device_events.py`, `device_toast.py` and `device_watcher.py` (device changes, the toast wording, and noticing a switch when nothing is recording), `screen.py`, `screenshot.py` (choosing the area), `snap.py` (boxes to snap to), `flash.py` |
 | `transcription/` | `transcribe.py` (the whole flow), `models.py` (`ensure_model`: checks the model is complete, downloads it with progress), `analysis.py` (speech and echo detection), `decoding.py` (Whisper), `checkpoint.py` (resume after pause), `segments.py` (merging, labels, markers), `diarize.py` (telling the other people apart, sherpa-onnx; `diarize_worker.py` is the process its models run in) |

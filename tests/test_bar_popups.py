@@ -263,6 +263,46 @@ class Popups(unittest.TestCase):
             self.assertFalse(bar.visible)
             self.assertIsNone(bar._morph)
 
+    def opening(self, hidden):
+        """A new bar, as the app makes one when it opens."""
+        self.bar.hidden = hidden
+        self.bar.save()
+        self.bar.hide()
+        bar = Bar(self.host)
+        self.addCleanup(bar.hide)
+        bar._reduce_motion = lambda: False
+        bar.enter()
+        bar.update({"recording": False})
+        return bar
+
+    def test_opening_the_bar_comes_onto_the_screen_as_it_was_left(self):
+        for hidden, width in ((False, 64), (True, 42)):
+            bar = self.opening(hidden)
+            self.assertEqual(bar.surface.panel.alphaValue(), 0.0)  # not before it can move
+            with self.assertNoLogs("meeting_transcriber.bar.morph", "WARNING"):
+                pump(1.5)
+            self.assertIsNone(bar._morph)
+            self.assertEqual((bar.visible, bar.hidden, round(bar.frame().size.width)), (True, hidden, width))
+            self.assertEqual(bar.surface.panel.alphaValue(), 1.0)
+            bar.hide()
+
+    def test_hiding_or_quitting_while_it_comes_in_is_not_lost(self):
+        bar = self.opening(False)
+        bar.set_hidden(True, animate=False)
+        pump(0.6)
+        self.assertEqual((bar.hidden, bar._morph, bar.surface.panel.alphaValue()), (True, None, 1.0))
+        bar = self.opening(False)
+        done = []
+        bar.leave(lambda: done.append(True))
+        pump(1.2)
+        self.assertEqual((done, bar.visible), ([True], False))
+
+    def test_with_reduce_motion_the_bar_just_opens(self):
+        self.bar.hide()
+        self.bar._reduce_motion = lambda: True
+        self.bar.enter()
+        self.assertEqual((self.bar.visible, self.bar._morph), (True, None))
+
     def test_leaving_with_nothing_to_watch_is_done_at_once(self):
         bar = self.bar
         done = []

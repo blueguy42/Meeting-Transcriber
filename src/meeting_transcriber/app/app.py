@@ -137,7 +137,7 @@ class App:
                 from ..bar import Bar
 
                 self.bar = Bar(self.presenter)
-                self.bar.show()
+                self.bar.enter()
             self.bar.update(self.presenter.state())
         except Exception as e:
             log.exception("Control bar failed to start")

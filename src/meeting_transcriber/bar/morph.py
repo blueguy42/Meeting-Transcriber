@@ -1,5 +1,5 @@
-"""The bar's movements: sliding into its edge as the slim tab and back, gliding to an edge when you let go of a drag, and
-leaving the screen when the app quits.
+"""The bar's movements: coming onto the screen when the app opens, sliding into its edge as the slim tab and back, gliding
+to an edge when you let go of a drag, and leaving the screen when the app quits.
 
 Resizing a web view frame by frame cannot be smooth: the window and the page repaint separately, and every step needs the app's
 main thread, which other work can hold up. So while it moves, the bar is a stand-in drawn by Core Animation: a
@@ -35,6 +35,10 @@ FAR = 700.0  # ...which is reached this many points away
 # then goes off the screen; a bar that is hidden already only goes off.
 LEAVE_BAR = {"close": (0.0, 0.20), "leave": (0.12, 0.38), "buttons": (0.015, 0.16), "tab": (0.08, 0.20)}
 LEAVE_TAB = {"close": (0.0, 0.28), "leave": (0.0, 0.28), "buttons": (0.0, 0.28), "tab": (0.0, 0.28)}
+# Entering (the app opens) is leaving the other way round: the tab comes onto the screen, away from the edge, and opens up
+# into the bar; a bar that was left hidden only comes on, as the tab.
+ENTER_BAR = {"slide": (0.0, 0.26), "open": (0.18, 0.38), "tab": (0.18, 0.30), "buttons": (0.22, 0.365)}
+ENTER_TAB = {"slide": (0.0, 0.28), "open": (0.0, 0.28), "tab": (0.0, 0.28), "buttons": (0.0, 0.28)}
 MOST = 0.15  # ...but never more than this share of the way (a turn-around may have hardly any way to go)
 PEAK = 0.66  # the point of a step at which it is furthest past
 EASE = (0.37, 0.0, 0.63, 1.0)  # Core Animation's version of smooth(), used between the knots of a movement
@@ -136,6 +140,46 @@ def gone_pose(a: dict, tab_size: tuple = None) -> dict:
     if a["tab"] < 0.5:
         a = {**rest_pose(True, a["gap"] + (a["w"] - tab_size[0]) / 2, a["y"], *tab_size), "tail": 0.0}
     return {**a, "gap": -(a["w"] + SLACK)}
+
+
+def arrive_pose(a: dict, b: dict, steps: dict, t: float) -> dict:
+    """Where everything is t seconds into entering, from pose a (off the screen) to pose b (standing): it comes on, runs a
+    little past its place (away from the edge) and settles; a bar opens up from the tab on the way, as when it is shown."""
+
+    def at(step):
+        start, end = steps[step]
+        return (t - start) / (end - start)
+
+    def over(step, way):
+        return min(BOUNCE[step] / way, MOST) if way else 0.0
+
+    h = bounce(at("open"), over("open", abs(b["h"] - a["h"])))
+    opening = smooth(at("open"))
+    travel = b["gap"] - a["gap"] - (a["w"] - b["w"]) / 2  # how far its middle comes
+    came = bounce(at("slide"), over("leave", abs(travel)))
+    how = {"h": h, "scale": h, "w": opening, "radius": opening, "tail": opening, "buttons": smooth(at("buttons")), "tab": smooth(at("tab"))}
+    pose = {k: a[k] + (b[k] - a[k]) * how.get(k, 0.0) for k in a}
+    pose["gap"] = a["gap"] + (a["w"] - pose["w"]) / 2 + travel * came
+    return pose
+
+
+class Arrival:
+    """The movement of entering, as Core Animation needs to know it."""
+
+    def __init__(self, tab: bool):
+        self.steps = ENTER_TAB if tab else ENTER_BAR
+        self.total = max(end for _start, end in self.steps.values())
+
+    def pose(self, a: dict, b: dict, t: float) -> dict:
+        return arrive_pose(a, b, self.steps, t)
+
+    def track(self, what: str) -> tuple:
+        return {"across": ("slide", True), "down": ("open", True), "buttons": ("buttons", False), "tab": ("tab", False)}.get(what, ("open", False))
+
+    def knots(self, step: str, springy: bool) -> list:
+        start, end = self.steps[step]
+        inner = [start, start + PEAK * (end - start), end] if springy else [start, end]
+        return sorted({0.0, self.total, *inner})
 
 
 class Departure:
@@ -607,3 +651,73 @@ class Exit(Slide):
         done, self._after = self._after, None
         if done is not None:
             done()
+
+
+class Entrance(_Standin):
+    """The app is opening: the bar comes onto the screen (a bar left hidden: its tab). The real bar waits, invisible, in its
+    place until its page has loaded and been pictured: as the tab, and then as it will stand."""
+
+    def __init__(self, bar):
+        super().__init__(bar)
+        self._was_hidden = bar.hidden
+        self._started = False
+        self._poses, self._sizes, self._images = {}, {}, {}  # False: the bar, True: the tab
+
+    def begin(self) -> None:
+        self._vanish()
+        self.bar.surface.panel.setFrame_display_(self.bar.target_frame(), True)
+        self.bar.surface.show()  # (a page is only drawn, and can only be pictured, in a window that is on the screen)
+        self._timers.append(self.bar.later(4.0, self._give_up))  # however it goes, the bar must turn up
+
+    def ready(self) -> None:
+        """The page has loaded."""
+        if self.done or self._started:
+            return
+        self._started = True
+        self._hurry(True)
+        stand = lambda: self._lay(False, self._come)  # noqa: E731
+        self._guard(self._lay)(True, self._come if self._was_hidden else stand)
+
+    def _lay(self, tab: bool, then) -> None:
+        """Lay the page and the invisible panel out as the tab or the bar, picture it, and carry on with `then`."""
+        self.bar.hidden = tab  # for as long as this takes: it is not saved
+        self.rendering = True
+        panel = self.bar.surface.panel
+
+        def measured(result, error):
+            if self.done:
+                return
+            if result is None:
+                log.warning("Could not measure the bar, so it will just appear: %s", error)
+                self._give_up()
+                return
+            self.bar.set_size(*json.loads(result))
+            self._sizes[tab] = self.bar.size
+            panel.setFrame_display_(self.bar.target_frame(), True)
+            self._poses[tab] = self._pose(tab, panel.frame())
+
+            def kept(image):
+                self._images[tab] = image
+                then()
+
+            self._picture(kept)
+
+        js = f"JSON.stringify(window.__layout({js_literal(self.bar.page_state())}))"
+        self.bar.surface.web.evaluateJavaScript_completionHandler_(js, self._guard(measured))
+
+    def _come(self) -> None:
+        tab, standing = self._was_hidden, self._poses[self._was_hidden]
+        away = gone_pose(standing, self._sizes[True])
+        self._cover(True, self._images[True], *self._sizes[True], away, standing["gap"] + standing["w"] + SLACK)
+        if not tab:
+            self.stage.picture(False, self._images[False], *self._sizes[False])
+        self._play(Arrival(tab), away, standing)
+
+    def _clicked(self) -> None:
+        self.bar.end_slide()  # caught on the way: it is simply there
+
+    def close(self) -> None:
+        super().close()
+        if self.bar.hidden != self._was_hidden:  # given up half way through getting ready
+            self.bar.hidden = self._was_hidden
+            self.bar.surface.eval(f"window.__layout && window.__layout({js_literal(self.bar.page_state())})")

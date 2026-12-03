@@ -2,7 +2,7 @@
 
 import unittest
 
-from meeting_transcriber.bar.morph import BOUNCE, GLIDE, MOST, bounce, Departure, duration, glide_at, glide_duration, gone_pose, knots, pose_at, rest_pose, smooth
+from meeting_transcriber.bar.morph import BOUNCE, GLIDE, MOST, bounce, Departure, duration, glide_at, glide_duration, gone_pose, knots, pose_at, rest_pose, smooth, Arrival
 
 BAR = rest_pose(False, 24.0, 500.0, 64.0, 588.0)
 TAB = rest_pose(True, 0.0, 500.0, 42.0, 105.0)
@@ -119,6 +119,38 @@ class Leaving(unittest.TestCase):
     def test_the_knots_cover_the_whole_movement(self):
         for tab in (False, True):
             way = Departure(tab)
+            for what in ("across", "width", "down", "buttons", "tab", "corners"):
+                moments = way.knots(*way.track(what))
+                self.assertEqual((moments[0], moments[-1]), (0.0, way.total))
+                self.assertEqual(moments, sorted(set(moments)))
+
+class Entering(unittest.TestCase):
+    """Opening the app: leaving the other way round."""
+
+    def seen(self, standing, tab):
+        way, away = Arrival(tab), gone_pose(standing, (TAB["w"], TAB["h"]))
+        poses = [way.pose(away, standing, way.total * i / 500) for i in range(501)]
+        for pose, end in ((poses[0], away), (poses[-1], standing)):
+            for key, value in end.items():
+                self.assertAlmostEqual(pose[key], value, msg=key)
+        middle = lambda p: p["gap"] + p["w"] / 2  # noqa: E731
+        self.assertAlmostEqual(max(middle(p) for p in poses) - middle(standing), BOUNCE["leave"], delta=0.1)  # runs past, settles
+        return way, poses
+
+    def test_the_tab_comes_on_and_then_opens_into_the_bar(self):
+        way, poses = self.seen(BAR, False)
+        coming = [p for i, p in enumerate(poses) if way.total * i / 500 <= way.steps["open"][0]]
+        self.assertEqual({(p["w"], p["h"], p["tab"], p["buttons"]) for p in coming}, {(TAB["w"], TAB["h"], 1.0, 0.0)})
+        self.assertAlmostEqual(max(p["h"] for p in poses) - BAR["h"], BOUNCE["open"], delta=0.1)
+
+    def test_a_hidden_tab_comes_on_square_against_the_edge(self):
+        _way, poses = self.seen(TAB, True)
+        self.assertEqual({(p["w"], p["h"], p["tab"]) for p in poses}, {(42.0, 105.0, 1.0)})
+        self.assertTrue(all(p["tail"] > BOUNCE["leave"] for p in poses))
+
+    def test_the_knots_cover_the_whole_movement(self):
+        for tab in (False, True):
+            way = Arrival(tab)
             for what in ("across", "width", "down", "buttons", "tab", "corners"):
                 moments = way.knots(*way.track(what))
                 self.assertEqual((moments[0], moments[-1]), (0.0, way.total))

@@ -11,7 +11,7 @@ from ..settings import config
 from .constants import GAP, MARGIN, MOVE_MASK, OPS, POPUP_PAD, STATUS_LEVEL
 from .docs import DocsPopup
 from .menu import MenuPopup
-from .morph import Exit, Glide, Slide
+from .morph import Entrance, Exit, Glide, Slide
 from .notes import NotesPopup
 from .status import StatusPopup
 from .stop_menu import StopMenuPopup
@@ -99,6 +99,7 @@ class Bar:
 
     def _build_surfaces(self) -> None:
         cap = self.capturable
+        self._page_ready = False  # the bar's page has loaded
         self.ghost = Ghost(cap)  # the dashed preview shown while dragging
         self.surface = Surface("overlay", self._on_bar, on_pointer=lambda: self.pointer_moved(), on_hand=lambda: self._hand, capturable=cap)
         for popup in self.popups.values():
@@ -152,6 +153,17 @@ class Bar:
         self.ghost.hide()
         self.surface.hide()
 
+    def enter(self) -> None:
+        """Show the bar for the first time: it comes onto the screen (at once with Reduce Motion)."""
+        self.end_slide()
+        if self.surface.visible or self._reduce_motion():
+            self.show()
+            return
+        self._morph = Entrance(self)
+        self._morph.begin()
+        if self._page_ready:
+            self._morph.ready()
+
     def leave(self, done) -> None:
         """The app is quitting: the bar leaves the screen, then `done()` (at once when there is nothing to watch)."""
         self.end_slide()
@@ -171,6 +183,8 @@ class Bar:
     def set_hidden(self, hidden: bool, animate: bool = True) -> None:
         """Collapse the bar to a slim tab on its screen edge, or bring it back. The bar slides into the edge (and out of it)
         unless it is not on screen, or macOS has Reduce Motion on, or the caller needs the final size at once."""
+        if isinstance(self._morph, Entrance):  # still on its way in: it is simply there first
+            self.end_slide()
         if isinstance(self._morph, Exit) or (hidden == self.hidden and (animate or self._morph is None)):
             return
         if isinstance(self._morph, Glide):  # still on its way to the edge: it gets there first
@@ -378,7 +392,11 @@ class Bar:
         elif op == "docs":
             self.docs.toggle()
         elif op == "ready":
-            self.update(self.state)
+            self._page_ready = True
+            if isinstance(self._morph, Entrance):
+                self._morph.ready()
+            else:
+                self.update(self.state)
         elif op == "size":
             self._resize(float(msg["w"]), float(msg["h"]))
         elif op == "drag":
