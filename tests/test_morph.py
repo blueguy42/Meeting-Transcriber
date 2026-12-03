@@ -2,7 +2,7 @@
 
 import unittest
 
-from meeting_transcriber.bar.morph import BOUNCE, GLIDE, MOST, bounce, duration, glide_at, glide_duration, knots, pose_at, rest_pose, smooth
+from meeting_transcriber.bar.morph import BOUNCE, GLIDE, MOST, bounce, Departure, duration, glide_at, glide_duration, gone_pose, knots, pose_at, rest_pose, smooth
 
 BAR = rest_pose(False, 24.0, 500.0, 64.0, 588.0)
 TAB = rest_pose(True, 0.0, 500.0, 42.0, 105.0)
@@ -79,6 +79,50 @@ class Gliding(unittest.TestCase):
     def test_longer_ways_take_a_little_longer_within_limits(self):
         self.assertEqual((glide_duration(0), glide_duration(5000)), GLIDE)
         self.assertLess(glide_duration(100), glide_duration(400))
+
+
+class Leaving(unittest.TestCase):
+    """Quitting: the bar closes up and goes off the screen; the tab just goes. Each draws back from the edge first."""
+
+    def seen(self, standing, tab):
+        way, out = Departure(tab), gone_pose(standing, (TAB["w"], TAB["h"]))
+        poses = [way.pose(standing, out, way.total * i / 500) for i in range(501)]
+        for pose, end in ((poses[0], standing), (poses[-1], out)):
+            for key, value in end.items():
+                self.assertAlmostEqual(pose[key], value, msg=key)
+        self.assertLessEqual(out["gap"] + out["w"], 0)  # nothing left on the screen
+        return way, poses
+
+    def middle(self, pose):
+        return pose["gap"] + pose["w"] / 2  # from the screen edge
+
+    def test_the_bar_closes_up_into_the_tab_before_it_has_gone(self):
+        way, poses = self.seen(BAR, False)
+        closed = [p for i, p in enumerate(poses) if way.total * i / 500 >= way.steps["close"][1] and p["gap"] + p["w"] > 30]
+        self.assertTrue(closed)
+        for p in closed:
+            self.assertEqual((round(p["w"], 6), round(p["h"], 6), p["tab"], p["buttons"], p["tail"]), (TAB["w"], TAB["h"], 1.0, 0.0, 0.0))
+        self.assertAlmostEqual(max(self.middle(p) for p in poses) - self.middle(BAR), BOUNCE["leave"], delta=0.1)  # drawing back
+
+    def test_narrowing_does_not_move_the_middle(self):
+        way, poses = self.seen(BAR, False)
+        for i, p in enumerate(poses):
+            if way.total * i / 500 <= way.steps["leave"][0]:
+                self.assertAlmostEqual(self.middle(p), self.middle(BAR))
+
+    def test_the_tab_keeps_its_shape_and_stays_square_against_the_edge(self):
+        _way, poses = self.seen(TAB, True)
+        self.assertEqual({(p["w"], p["h"], p["tab"]) for p in poses}, {(42.0, 105.0, 1.0)})
+        self.assertAlmostEqual(max(p["gap"] for p in poses) - TAB["gap"], BOUNCE["leave"], delta=0.1)
+        self.assertTrue(all(p["tail"] > BOUNCE["leave"] for p in poses))  # drawing back never opens a gap at the edge
+
+    def test_the_knots_cover_the_whole_movement(self):
+        for tab in (False, True):
+            way = Departure(tab)
+            for what in ("across", "width", "down", "buttons", "tab", "corners"):
+                moments = way.knots(*way.track(what))
+                self.assertEqual((moments[0], moments[-1]), (0.0, way.total))
+                self.assertEqual(moments, sorted(set(moments)))
 
 
 if __name__ == "__main__":

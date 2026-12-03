@@ -242,6 +242,37 @@ class Popups(unittest.TestCase):
         v = bar.visible_frame()
         self.assertAlmostEqual(bar.frame().origin.x + bar.frame().size.width, v.origin.x + v.size.width - 24, delta=1)
 
+    def test_quitting_the_bar_leaves_the_screen_and_then_says_so_once(self):
+        bar = self.bar
+        bar._reduce_motion = lambda: False
+        for hidden in (False, True):
+            bar.show()
+            bar.set_hidden(hidden, animate=False)
+            pump(0.4)
+            done = []
+            if not hidden:
+                bar.docs.open()  # (a list cannot be open beside the tab)
+            bar.leave(lambda: done.append(True))
+            self.assertEqual(self.wanted(), set())
+            pump(0.15)
+            bar.set_hidden(not hidden)  # too late to change anything
+            self.assertEqual(done, [])
+            pump(0.9)
+            self.assertEqual(bar.hidden, hidden)  # as you left it: closing up into the tab was not hiding it
+            self.assertEqual(done, [True])
+            self.assertFalse(bar.visible)
+            self.assertIsNone(bar._morph)
+
+    def test_leaving_with_nothing_to_watch_is_done_at_once(self):
+        bar = self.bar
+        done = []
+        bar._reduce_motion = lambda: True
+        bar.leave(lambda: done.append("still"))
+        bar._reduce_motion = lambda: False
+        bar.leave(lambda: done.append("gone already"))
+        self.assertEqual(done, ["still", "gone already"])
+        self.assertFalse(bar.visible)
+
     def test_showing_without_animation_is_immediate_for_the_panels_that_need_the_bar(self):
         bar = self.bar
         bar._reduce_motion = lambda: False

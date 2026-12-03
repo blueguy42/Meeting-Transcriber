@@ -48,6 +48,31 @@ class Wiring(unittest.TestCase):
         self.assertIs(a.presenter.rec, a.rec)
         self.assertIs(a.recording.app, a)
 
+    def test_quitting_waits_for_the_bar_to_leave_then_stops_the_recording_and_ends_once(self):
+        app, order = self.app, []
+        app.bar = mock.Mock()
+        app.rec = mock.Mock(recording=True, mic_stuck=False)
+        app.rec.stop.side_effect = lambda: order.append("stop")
+        app.quit()
+        app.quit()  # a second click while it leaves
+        (done,), _ = app.bar.leave.call_args
+        self.assertEqual((app.bar.leave.call_count, order), (1, []))  # still recording while it is on its way
+        done()
+        self.assertEqual(order, ["stop"])
+        app_module.AppHelper.callLater.assert_called_with(0.4, app._terminate)
+
+    def test_a_quit_that_fails_brings_the_bar_back(self):
+        app = self.app
+        app.bar = mock.Mock()
+        app.rec = mock.Mock(recording=True)
+        app.rec.stop.side_effect = OSError("disk full")
+        app.quit()
+        (done,), _ = app.bar.leave.call_args
+        with self.assertRaises(OSError):
+            done()
+        app.bar.show.assert_called_once()
+        self.assertFalse(app._quitting)
+
     def test_the_bar_asks_whether_to_show_in_captures(self):
         self.assertIs(self.app.presenter.overlay_in_captures(), False)
         self.app.cfg.overlay_in_captures = True
@@ -293,6 +318,26 @@ class Wiring(unittest.TestCase):
         opened = dict(self.app._opened_with)
         self.assertFalse(self.app.needs_restart({**opened, "screenshot_scale": 100}))
         self.assertTrue(self.app.needs_restart({**opened, "start_muted_mic": not opened["start_muted_mic"]}))
+
+    def restart(self, busy: int, answer: bool = True):
+        """Ask for a restart with `busy` meetings processing; returns the question (a mock), the relaunch and the quit."""
+        self.app.rec = mock.Mock(recording=False)
+        self.app.jobs = mock.Mock(busy=busy)
+        where = "meeting_transcriber.app.permission_controller."
+        with mock.patch(where + "alert", return_value=answer) as alert, mock.patch(where + "bring_to_front"), \
+                mock.patch(where + "subprocess.Popen") as again, mock.patch.object(self.app, "quit") as quit_:
+            self.app.permissions.restart()
+        return alert, again, quit_
+
+    def test_restarting_asks_first_while_a_meeting_is_processing(self):
+        alert, again, quit_ = self.restart(busy=1, answer=False)
+        self.assertEqual((alert.call_count, again.call_count, quit_.call_count), (1, 0, 0))
+        alert, again, quit_ = self.restart(busy=1, answer=True)
+        self.assertEqual((alert.call_count, again.call_count, quit_.call_count), (1, 1, 1))
+
+    def test_restarting_does_not_ask_when_nothing_is_processing(self):
+        alert, again, quit_ = self.restart(busy=0)
+        self.assertEqual((alert.call_count, again.call_count, quit_.call_count), (0, 1, 1))
 
     def test_the_menu_can_name_the_speakers_of_any_meeting(self):
         menu = self.app.presenter.overlay_menu()

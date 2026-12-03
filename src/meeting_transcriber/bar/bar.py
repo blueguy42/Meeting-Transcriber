@@ -11,7 +11,7 @@ from ..settings import config
 from .constants import GAP, MARGIN, MOVE_MASK, OPS, POPUP_PAD, STATUS_LEVEL
 from .docs import DocsPopup
 from .menu import MenuPopup
-from .morph import Glide, Slide
+from .morph import Exit, Glide, Slide
 from .notes import NotesPopup
 from .status import StatusPopup
 from .stop_menu import StopMenuPopup
@@ -39,7 +39,7 @@ class Bar:
         self._size = (64, 330)
         self._bar_h = 328.0  # the full bar's height: the hidden tab sits at its vertical middle
         self._origin0 = None  # where the bar was when a drag started (None: not dragging)
-        self._morph = None  # the movement that is running (a morph.Slide or morph.Glide; None: none)
+        self._morph = None  # the movement that is running (from morph.py; None: none)
         self.state = {}  # what the app last told the bar
         self.items = []  # the toolbar buttons (id, x, y, w, h) in the bar page's coordinates
         self.hover = None  # the button the pointer is on
@@ -152,10 +152,26 @@ class Bar:
         self.ghost.hide()
         self.surface.hide()
 
+    def leave(self, done) -> None:
+        """The app is quitting: the bar leaves the screen, then `done()` (at once when there is nothing to watch)."""
+        self.end_slide()
+        self.close_popups()
+        self.ctl.hide_now()
+        self.toasts.hide()
+        self.ghost.hide()
+        if not self.surface.visible or self.dragging or self._reduce_motion():
+            self.hide()
+            done()
+            return
+        self.items, self.hover = [], None
+        self.surface.eval("window.__setHover && window.__setHover(null)")  # the lit quit button must not be in the picture
+        self._morph = Exit(self, done)
+        self._morph.begin()
+
     def set_hidden(self, hidden: bool, animate: bool = True) -> None:
         """Collapse the bar to a slim tab on its screen edge, or bring it back. The bar slides into the edge (and out of it)
         unless it is not on screen, or macOS has Reduce Motion on, or the caller needs the final size at once."""
-        if hidden == self.hidden and (animate or self._morph is None):
+        if isinstance(self._morph, Exit) or (hidden == self.hidden and (animate or self._morph is None)):
             return
         if isinstance(self._morph, Glide):  # still on its way to the edge: it gets there first
             self.end_slide()

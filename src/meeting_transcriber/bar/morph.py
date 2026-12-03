@@ -1,4 +1,5 @@
-"""The bar's movements: sliding into its edge as the slim tab and back, and gliding to an edge when you let go of a drag.
+"""The bar's movements: sliding into its edge as the slim tab and back, gliding to an edge when you let go of a drag, and
+leaving the screen when the app quits.
 
 Resizing a web view frame by frame cannot be smooth: the window and the page repaint separately, and every step needs the app's
 main thread, which other work can hold up. So while it moves, the bar is a stand-in drawn by Core Animation: a
@@ -27,9 +28,13 @@ log = logging.getLogger(__name__)
 #   buttons / tab: the two contents fading
 HIDE = {"close": (0.0, 0.20), "swipe": (0.11, 0.33), "buttons": (0.015, 0.16), "tab": (0.10, 0.23)}
 SHOW = {"swipe": (0.0, 0.20), "open": (0.095, 0.36), "buttons": (0.135, 0.27), "tab": (0.05, 0.16)}
-BOUNCE = {"close": 8.0, "swipe": 6.0, "open": 10.0, "glide": 8.0}  # how far (points) each step runs past its target before settling
+BOUNCE = {"close": 8.0, "swipe": 6.0, "open": 10.0, "glide": 8.0, "leave": 8.0}  # how far (points) each step runs past its target before settling
 GLIDE = (0.22, 0.33)  # a glide after a drag takes this long, from the shortest to the longest...
 FAR = 700.0  # ...which is reached this many points away
+# Leaving (the app quits): the bar closes up into the hidden tab, as when it hides, but away from the edge, and the tab
+# then goes off the screen; a bar that is hidden already only goes off.
+LEAVE_BAR = {"close": (0.0, 0.20), "leave": (0.12, 0.38), "buttons": (0.015, 0.16), "tab": (0.08, 0.20)}
+LEAVE_TAB = {"close": (0.0, 0.28), "leave": (0.0, 0.28), "buttons": (0.0, 0.28), "tab": (0.0, 0.28)}
 MOST = 0.15  # ...but never more than this share of the way (a turn-around may have hardly any way to go)
 PEAK = 0.66  # the point of a step at which it is furthest past
 EASE = (0.37, 0.0, 0.63, 1.0)  # Core Animation's version of smooth(), used between the knots of a movement
@@ -103,6 +108,56 @@ def glide_at(a: dict, b: dict, t: float) -> dict:
     return {k: a[k] + (b[k] - a[k]) * s for k in a}
 
 
+def depart_pose(a: dict, b: dict, steps: dict, t: float) -> dict:
+    """Where everything is t seconds into leaving, from pose a (standing) to pose b (off the screen). A bar narrows about
+    its middle as it closes up. The way out has the same curve as hiding, with its bounce played backwards: first it draws
+    back a little from the edge, then it goes."""
+
+    def at(step):
+        start, end = steps[step]
+        return (t - start) / (end - start)
+
+    def over(step, way):
+        return min(BOUNCE[step] / way, MOST) if way else 0.0
+
+    h = bounce(at("close"), over("close", abs(b["h"] - a["h"])))
+    closing = smooth(at("close"))
+    travel = b["gap"] - a["gap"] - (a["w"] - b["w"]) / 2  # how far its middle goes
+    gone = 1 - bounce(1 - at("leave"), over("leave", abs(travel)))
+    how = {"h": h, "scale": h, "w": closing, "radius": closing, "tail": closing, "buttons": smooth(at("buttons")), "tab": smooth(at("tab"))}
+    pose = {k: a[k] + (b[k] - a[k]) * how.get(k, 0.0) for k in a}
+    pose["gap"] = a["gap"] + (a["w"] - pose["w"]) / 2 + travel * gone
+    return pose
+
+
+def gone_pose(a: dict, tab_size: tuple = None) -> dict:
+    """Off the screen, past the edge, from where a bar or a tab stands. A bar has closed up into the tab (of that size,
+    rounded all round, since it is away from the edge)."""
+    if a["tab"] < 0.5:
+        a = {**rest_pose(True, a["gap"] + (a["w"] - tab_size[0]) / 2, a["y"], *tab_size), "tail": 0.0}
+    return {**a, "gap": -(a["w"] + SLACK)}
+
+
+class Departure:
+    """The movement of leaving, as Core Animation needs to know it."""
+
+    def __init__(self, tab: bool):
+        self.steps = LEAVE_TAB if tab else LEAVE_BAR
+        self.total = max(end for _start, end in self.steps.values())
+
+    def pose(self, a: dict, b: dict, t: float) -> dict:
+        return depart_pose(a, b, self.steps, t)
+
+    def track(self, what: str) -> tuple:
+        return {"across": ("leave", True), "down": ("close", True), "buttons": ("buttons", False), "tab": ("tab", False)}.get(what, ("close", False))
+
+    def knots(self, step: str, springy: bool) -> list:
+        start, end = self.steps[step]
+        peak = 1 - PEAK if step == "leave" else PEAK  # backwards: its furthest point comes early
+        inner = [start, start + peak * (end - start), end] if springy else [start, end]
+        return sorted({0.0, self.total, *inner})
+
+
 class Fold:
     """The movement of hiding or showing, as Core Animation needs to know it."""
 
@@ -115,7 +170,8 @@ class Fold:
     def track(self, what: str) -> tuple:
         """(the step a property moves with, whether that step bounces it)"""
         height = "close" if self.hiding else "open"
-        return {"across": ("swipe", True), "down": (height, True), "middle": (height, False), "corners": ("swipe", False)}.get(what, (what, False))
+        return {"across": ("swipe", True), "width": ("swipe", True), "down": (height, True), "middle": (height, False),
+                "corners": ("swipe", False)}.get(what, (what, False))
 
     def knots(self, step: str, springy: bool) -> list:
         return knots(self.hiding, step, springy)
@@ -215,12 +271,12 @@ class _Stage:
         out = {}
         for layer, inset in ((self.shell, 0), (self.clip, 1)):  # the clipping layer sits just inside the border
             out[layer, "position.x"] = (left + width / 2, "across")
-            out[layer, "bounds.size.width"] = (width - 2 * inset, "across")
+            out[layer, "bounds.size.width"] = (width - 2 * inset, "width")
             out[layer, "position.y"] = (y, "middle")
             out[layer, "bounds.size.height"] = (h - 2 * inset, "down")
             out[layer, "cornerRadius"] = (pose["radius"] - inset, "corners")
         for layer, fade in ((self.bar, "buttons"), (self.tab, "tab")):
-            out[layer, "position.x"] = (middle - left - 1, "across")  # centred on the part you can see
+            out[layer, "position.x"] = (middle - left - 1, "width")  # centred on the part you can see
             out[layer, "position.y"] = (h / 2 - 1, "down")
             out[layer, "opacity"] = (pose[fade], fade)
         out[self.bar, "transform.scale"] = (pose["scale"], "down")
@@ -499,3 +555,55 @@ class Glide(_Standin):
 
     def _clicked(self) -> None:
         self.bar.end_slide()  # caught on the way: it is simply there
+
+
+class Exit(Slide):
+    """The app is quitting: the bar closes up into its tab and leaves the screen (a hidden tab just leaves), then `done`
+    is called. It is called whatever happens. A bar is got ready like a hide: pictured, laid out as the tab, pictured."""
+
+    def __init__(self, bar, done):
+        super().__init__(bar, True)
+        self._after = done
+        self._was_hidden = bar.hidden
+
+    def begin(self) -> None:
+        if not self._was_hidden:
+            super().begin()
+            return
+        self._hurry(True)
+        self._timers.append(self.bar.later(1.5, self._give_up))
+        self._picture(self._tab_goes)
+
+    def _switch(self) -> None:
+        if not self.done:
+            self.bar.hidden = True  # for as long as this takes: it is not saved
+            super()._switch()
+
+    def _move(self, a: dict, b: dict) -> None:
+        self._play(Departure(False), a, gone_pose(a, self._sizes[True]))
+
+    def _tab_goes(self, image) -> None:
+        f = self.bar.surface.panel.frame()
+        standing = self._pose(True, f)
+        self._cover(True, image, f.size.width, f.size.height, standing, standing["gap"] + f.size.width + SLACK)
+
+        def go():
+            if self.done:
+                return
+            self._vanish()
+            self._play(Departure(True), standing, gone_pose(standing))
+
+        self._timers.append(self.bar.later(0.02, self._guard(go)))  # the stand-in is on screen before the bar goes
+
+    def _clicked(self) -> None:
+        pass  # too late to catch it
+
+    def close(self) -> None:
+        self.bar.surface.hide()  # it has left: it must not come back into view
+        super().close()
+        if self.bar.hidden != self._was_hidden:  # should the app not end after all, it is as you left it
+            self.bar.hidden = self._was_hidden
+            self.bar.surface.eval(f"window.__layout && window.__layout({js_literal(self.bar.page_state())})")
+        done, self._after = self._after, None
+        if done is not None:
+            done()

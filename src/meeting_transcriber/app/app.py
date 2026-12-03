@@ -44,6 +44,7 @@ class App:
         self._opened_with = {k: getattr(self.cfg, k) for k in RESTART_ONLY}  # the settings read only now
         self.prompt = self.cfg.default_prompt  # the Summary style
         self.bar = None  # the floating control bar, created once the app is running
+        self._quitting = False  # on the way out: the bar is leaving the screen
         self._settings = None  # the Settings window, created on first use
         self.rec = Recorder(self.cfg, on_warning=lambda m: notify("Meeting Transcriber", "Warning", m))
         self.jobs = Tracker((self.cfg.my_label, self.cfg.others_label), on_change=lambda: on_main(self.refresh_bar))
@@ -174,13 +175,29 @@ class App:
         self.quit()
 
     def quit(self):
-        if self.rec.recording:
-            if self.bar is not None:
-                self.bar.close_notes()  # the notes panel saves what is still unsaved...
-            self.rec.stop()
-            AppHelper.callLater(0.4, self._terminate)  # ...a moment later, when that has arrived
+        """The bar leaves the screen first, then the app stops what it is doing and ends."""
+        if self._quitting:
             return
-        self._terminate()
+        self._quitting = True
+        if self.bar is None:
+            self._end()
+        else:
+            self.bar.leave(self._end)
+
+    def _end(self):
+        try:
+            if self.rec.recording:
+                if self.bar is not None:
+                    self.bar.close_notes()  # the notes panel saves what is still unsaved...
+                self.rec.stop()
+                AppHelper.callLater(0.4, self._terminate)  # ...a moment later, when that has arrived
+                return
+            self._terminate()
+        except Exception:
+            self._quitting = False
+            if self.bar is not None:
+                self.bar.show()  # still running: you must be able to try again
+            raise
 
     def _terminate(self):
         from AppKit import NSApp

@@ -104,6 +104,11 @@ class PermissionController:
         if self.app.rec.recording:
             notify("Meeting Transcriber", "Stop the recording first", "Then click the restart button again.")
             return
+        if self.app.jobs.busy:  # restarting quits, so ask first, as the quit button does
+            bring_to_front()
+            if not alert("Restart Meeting Transcriber?", "A meeting is still being processed. Restarting now stops it; you can "
+                         "summarize the meeting again later.", ok="Restart", cancel="Cancel"):
+                return
         helper = os.environ.get("MT_HELPER", "")  # <App>.app/Contents/Resources/sck-audio when run as the app
         bundle = Path(helper).parents[2] if helper.endswith(".app/Contents/Resources/sck-audio") else None
         again = ["/usr/bin/open", str(bundle)] if bundle else [sys.executable, "-m", "meeting_transcriber"]
