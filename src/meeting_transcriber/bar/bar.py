@@ -2,16 +2,16 @@
 
 import json
 import logging
-import time
 from pathlib import Path
 
 from AppKit import NSCursor, NSEvent, NSScreen, NSWorkspace
 from Foundation import NSMakePoint, NSMakeRect, NSRunLoop, NSRunLoopCommonModes, NSTimer
 
 from ..settings import config
-from .constants import GAP, HIDE_STEPS, MARGIN, MOVE_MASK, OPS, POPUP_PAD, SHOW_STEPS, STATUS_LEVEL
+from .constants import GAP, MARGIN, MOVE_MASK, OPS, POPUP_PAD, STATUS_LEVEL
 from .docs import DocsPopup
 from .menu import MenuPopup
+from .morph import Slide
 from .notes import NotesPopup
 from .status import StatusPopup
 from .stop_menu import StopMenuPopup
@@ -39,7 +39,7 @@ class Bar:
         self._size = (64, 330)
         self._bar_h = 328.0  # the full bar's height: the hidden tab sits at its vertical middle
         self._origin0 = None  # where the bar was when a drag started (None: not dragging)
-        self._morph = None  # the timer of a hide / show animation that is running (None: none)
+        self._morph = None  # the hide / show animation that is running (a morph.Slide; None: none)
         self.state = {}  # what the app last told the bar
         self.items = []  # the toolbar buttons (id, x, y, w, h) in the bar page's coordinates
         self.hover = None  # the button the pointer is on
@@ -113,6 +113,7 @@ class Bar:
         flag = bool(flag)
         if flag == self.capturable:
             return
+        self.end_slide()
         self.capturable = flag
         self.docs.preview.close()  # the next one is made with the new setting
         if flag:
@@ -144,7 +145,7 @@ class Bar:
         self.surface.show()
 
     def hide(self) -> None:
-        self._stop_morph()
+        self.end_slide()
         self.close_popups()
         self.ctl.hide_now()  # (no sliding when the whole bar goes)
         self.toasts.hide()
@@ -154,19 +155,23 @@ class Bar:
     def set_hidden(self, hidden: bool, animate: bool = True) -> None:
         """Collapse the bar to a slim tab on its screen edge, or bring it back. The bar slides into the edge (and out of it)
         unless it is not on screen, or macOS has Reduce Motion on, or the caller needs the final size at once."""
-        if hidden == self.hidden and self._morph is None:
+        if hidden == self.hidden and (animate or self._morph is None):
             return
+        turned = hidden != self.hidden
         self.hidden = hidden
         self.close_popups()
         self.toasts.hide()
         self.save()
         if animate and self.surface.visible and not self.dragging and not self._reduce_motion():
             self.items, self.hover = [], None  # the buttons are not reachable while it moves
-            self.surface.eval(f"window.__morph && window.__morph({js_literal(hidden)})")
+            if self._morph is None:
+                self._morph = Slide(self, hidden)
+                self._morph.begin()
+            elif turned:
+                self._morph.turn_around()
         else:
-            self._stop_morph()
-            self.surface.eval("window.__morphEnd && window.__morphEnd()")
-        self.update(self.state)
+            self.end_slide()
+            self.update(self.state)
 
     @staticmethod
     def _reduce_motion() -> bool:
@@ -175,55 +180,34 @@ class Bar:
         except Exception:
             return False
 
-    def _on_morph(self, msg) -> None:
-        """The page has measured the bar and the tab: slide the panel from where it is to the size and place it will end at."""
-        if not self.surface.visible:
+    def end_slide(self) -> None:
+        """Stop a hide / show animation where it ends: the real bar, in place."""
+        slide, self._morph = self._morph, None
+        if slide is None:
             return
-        w, h = msg["tab" if self.hidden else "bar"]
+        self.update(self.state)
+        self._place()
+        slide.close()
+
+    @property
+    def size(self) -> tuple:
+        return self._size
+
+    def set_size(self, w: float, h: float) -> None:
+        """How big the page says its current layout is."""
         self._size = (max(24.0, min(float(w), 400.0)), max(40.0, min(float(h), 900.0)))
         if not self.hidden:
             self._bar_h = self._size[1]
-        self._stop_morph()
-        start, end = self.surface.panel.frame(), self._target_frame()
-        # Two steps. Hiding: close up to the tab's height right where the bar is, then swipe into the edge. Showing: swipe out
-        # to the bar's place at the tab's height, then open up.
-        if self.hidden:
-            mid = NSMakeRect(start.origin.x, end.origin.y, start.size.width, end.size.height)
-        else:
-            mid = NSMakeRect(end.origin.x, start.origin.y, end.size.width, start.size.height)
-        first, second = HIDE_STEPS if self.hidden else SHOW_STEPS
-        t0 = time.monotonic()
 
-        def blend(a, b, e):
-            return NSMakeRect(*(p + (q - p) * e for p, q in ((a.origin.x, b.origin.x), (a.origin.y, b.origin.y), (a.size.width, b.size.width), (a.size.height, b.size.height))))
-
-        def step(timer):
-            t = time.monotonic() - t0
-            if t < first:
-                f = blend(start, mid, 1 - (1 - t / first) ** 3)  # ease-out: quick at first, a soft landing
-            else:
-                f = blend(mid, end, 1 - (1 - min((t - first) / second, 1.0)) ** 3)
-            self.surface.panel.setFrame_display_(f, True)
-            self.surface.panel.invalidateShadow()
-            if t >= first + second:
-                self._stop_morph()
-                self._place()
-                self.surface.eval("window.__morphEnd && window.__morphEnd()")
-            else:
-                self.surface.eval(f"window.__morphAt && window.__morphAt({t * 1000:.0f})")  # the page fades in step with the window
-
-        self._morph = NSTimer.timerWithTimeInterval_repeats_block_(1 / 60, True, step)
-        NSRunLoop.mainRunLoop().addTimer_forMode_(self._morph, NSRunLoopCommonModes)
-
-    def _stop_morph(self) -> None:
-        if self._morph is not None:
-            self._morph.invalidate()
-            self._morph = None
+    def page_state(self) -> dict:
+        """What the bar's page draws from."""
+        return {**self.state, "side": self.side, "hidden": self.hidden, "menuOpen": self.menu.wanted, "notesOpen": self.notes.wanted, "docsOpen": self.docs.wanted}
 
     def update(self, state: dict) -> None:
         """Push the app's state to the bar (cheap; called every second and after every action)."""
         self.state = state
-        self.surface.render({**state, "side": self.side, "hidden": self.hidden, "menuOpen": self.menu.wanted, "notesOpen": self.notes.wanted, "docsOpen": self.docs.wanted})
+        if self._morph is None or self._morph.rendering:  # not while the bar is being pictured as it was
+            self.surface.render(self.page_state())
         if self.notes.wanted:
             self.notes.eval(f"window.__elapsed && window.__elapsed({int(state.get('elapsed', 0))})")  # Add time reads this clock
         if self.status.wanted:
@@ -291,7 +275,7 @@ class Bar:
     def _screen(self):
         return find_screen(self.screen_id) if self.screen_id is not None else NSScreen.mainScreen()
 
-    def _target_frame(self):
+    def target_frame(self):
         """Where the panel belongs: x from the side, y from the saved distance below the top (clamped to the screen)."""
         w, h = self._size
         v = self._screen().visibleFrame()
@@ -307,13 +291,13 @@ class Bar:
         """Put the panel on its edge (while it slides, the slide does this)."""
         if self._morph is not None:
             return
-        self.surface.panel.setFrame_display_(self._target_frame(), True)
+        self.surface.panel.setFrame_display_(self.target_frame(), True)
         self.surface.panel.invalidateShadow()
 
     def _resize(self, w: float, h: float) -> None:
-        self._size = (max(24.0, min(w, 400.0)), max(40.0, min(h, 900.0)))
-        if not self.hidden:
-            self._bar_h = self._size[1]
+        if self._morph is not None:  # the animation measures the page itself
+            return
+        self.set_size(w, h)
         self._place()
 
     def _drag(self, msg) -> None:
@@ -366,11 +350,9 @@ class Bar:
             self.update(self.state)
         elif op == "size":
             self._resize(float(msg["w"]), float(msg["h"]))
-        elif op == "morph":
-            self._on_morph(msg)
         elif op == "drag":
             self._drag(msg)
-        elif op == "hit":
+        elif op == "hit" and self._morph is None:
             self.items = [(str(i["id"]), float(i["x"]), float(i["y"]), float(i["w"]), float(i["h"])) for i in msg.get("items", [])]
             self.docs.follow()
             self.pointer_moved()

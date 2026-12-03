@@ -203,10 +203,11 @@ state. Click the tab to bring the bar back, or drag it elsewhere.
   <img src="docs/screenshots/hidden.png" alt="The collapsed tab on the left and right edges" width="600">
 </p>
 
-The bar does not just vanish. It first closes up around its middle, with the buttons gathering there, and then swipes into
-the screen edge as the tab (together about a fifth of a second). Clicking the tab does the reverse: the tab swipes out,
-then the bar opens up and the buttons spread out. If you click again while it is moving, it turns around. If macOS has
-**Reduce motion** turned on (System Settings → Accessibility → Display), the change is instant.
+The bar does not just vanish. It closes up around its middle, with the buttons gathering there, and swipes into the screen
+edge as the tab; clicking the tab does the reverse, swiping out and then opening up while the buttons spread out. The two
+steps flow into each other, and each eases in, goes a little too far and settles back, like a soft bounce (about half a
+second in all). It stays smooth while a meeting is being processed. If you click again while it is moving, it turns around.
+If macOS has **Reduce motion** turned on (System Settings → Accessibility → Display), the change is instant.
 
 <p align="center">
   <img src="docs/screenshots/hidden-animation.png" alt="Hiding in five steps: the bar closes up, the buttons gather in the middle, it swipes into the edge as the tab; showing is the reverse; plus the rules for clicks, popups and Reduce motion" width="900">
@@ -676,11 +677,15 @@ Run the tests with `.venv/bin/python -m unittest discover tests`. (The OCR tests
   Tooltips float one level above popups, and the device-changed toast (`show_toast`, `meeting_transcriber/recording/device_toast.py` decides its wording) one above those.
   The recorder calls `on_device_change(track, device)` from its watcher threads; the app moves it to the main thread. The bar's position, hidden state and the notes panel size are kept in `overlay.json`
   next to `config.toml`.
-- Hiding and showing the bar is an animation of the panel itself, in two steps (`Bar.set_hidden` → the page measures the bar and the tab and sends `morph` → `_on_morph`
-  steps the window's frame at 60 Hz: hiding closes up to the tab's height (110 ms) then swipes into the edge (110 ms), showing swipes out (90 ms) then opens up (100 ms), each ease-out;
-  `HIDE_STEPS` / `SHOW_STEPS` and `STEPS` in `overlay.js` must agree). With every step Python tells the page the elapsed time (`__morphAt`), and `overlay.js` paints the buttons gathering and fading,
-  the tab's contents and the two shells cross-fading (`body.morphing`: both layouts fill the window). Driving the fades from the same step keeps them in sync with the window and does not depend on CSS
-  transitions. The buttons do nothing while it moves and `bar.items` is empty; `set_hidden(..., animate=False)` is for callers that need the final size at once (the notes and documents panels), and Reduce Motion skips it.
+- Hiding and showing the bar is animated by Core Animation on a stand-in (`bar/morph.py`), because resizing a web view frame by frame stutters: the window and
+  the page repaint separately, at 60 Hz, and each step waits for the app's main thread. `Bar.set_hidden` starts a `Slide`: it snapshots the bar's page, covers the bar
+  with a click-through-where-empty panel holding the rounded shell as a layer and the snapshot inside, makes the real panel invisible, switches it to the other layout
+  at its final place (`window.__layout`) and snapshots that too, then hands the whole movement to Core Animation, which plays it at the screen's refresh rate (120 Hz
+  on ProMotion) without Python. The timing lives in `HIDE` / `SHOW` (when each step runs; they overlap), `BOUNCE` (points past the target) and `bounce()` (sine ease in,
+  overshoot, ease back); each animated property is given only the knots of its step. The thread switch interval is shortened during the setup so that a busy
+  processing thread cannot delay the start much. A click on the moving shape turns it around from where it is. The buttons do nothing while it moves and `bar.items`
+  is empty; `set_hidden(..., animate=False)` is for callers that need the final size at once (the notes and documents panels), and Reduce Motion skips it. The
+  shell's colours and corner radii are repeated in `morph.py`: keep them in step with `.bar` / `.tab` in `overlay.css`.
 - Resizing a web view flickers, so the processing panel's window is always as tall as the toolbar and opening or closing a tab only changes what is drawn
   inside it; the window ignores the mouse except over the card (like the More menu), so clicks reach the app behind.
 - The pointing hand over buttons is set by the app itself (`NSCursor.set()` from a global mouse monitor and a 60 Hz poll). macOS ignores that
@@ -915,7 +920,7 @@ through `processing` (`progress.py`, `control.py`).
 | Path | Purpose |
 |---|---|
 | `app/` | the running app. `app.py` owns what the parts share (settings, recorder, jobs, the bar), the hotkeys and quitting, and puts five parts together: `recording_controller.py` (record, pause, mute, screenshots, notes, documents), `processing_controller.py` (summarize / transcribe jobs: queue, pause, resume, cancel), `permission_controller.py` (macOS permission prompts), `speaker_controller.py` (the Speakers rows of a finished meeting: samples, renaming) and `bar_presenter.py` (what the bar shows and what its buttons do) |
-| `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs` (the list; `preview.py` is its Quick Look window, shaped by `shape.py`); `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
+| `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs` (the list; `preview.py` is its Quick Look window, shaped by `shape.py`); `morph.py` animates hiding and showing; `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
 | `meetings/` | `meeting.py` (`Meeting`: the one place that knows what a meeting folder holds and what each file is called), `speakers.py` (the other speakers' names: written into `transcript.md`, samples to listen to), `speaker_store.py` (`speakers.json` and the conversion of the older files), then what is in it: `notes.py` (`notes.txt`; panel in `web/notes.html`), `documents.py` (copying, the manifest, the background reader), `ocr.py` (Apple Vision), `audio.py` (the recorded tracks and shrinking them after transcribing) |
 | `recording/` | `recorder.py` (mic + system audio, pause, mute), `clock.py` (recording time without pauses), `wavtools.py`, `coreaudio.py`, `device_events.py`, `device_toast.py` and `device_watcher.py` (device changes, the toast wording, and noticing a switch when nothing is recording), `screen.py`, `screenshot.py` (choosing the area), `snap.py` (boxes to snap to), `flash.py` |
 | `transcription/` | `transcribe.py` (the whole flow), `models.py` (`ensure_model`: checks the model is complete, downloads it with progress), `analysis.py` (speech and echo detection), `decoding.py` (Whisper), `checkpoint.py` (resume after pause), `segments.py` (merging, labels, markers), `diarize.py` (telling the other people apart, sherpa-onnx) |

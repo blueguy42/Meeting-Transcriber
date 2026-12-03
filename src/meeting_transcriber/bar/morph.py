@@ -1,0 +1,396 @@
+"""The bar sliding into its edge as the slim tab, and back.
+
+Resizing a web view frame by frame cannot be smooth: the window and the page repaint separately, and every step needs the app's
+main thread, which other work can hold up. So for the half second it moves, the bar is a stand-in drawn by Core Animation: a
+panel holding the bar's rounded shell as a layer, with pictures of the bar's and the tab's contents inside. The whole movement
+is handed to Core Animation at once, which plays it at the screen's refresh rate whatever the app is doing. The real bar waits,
+invisible, at the place where the movement ends."""
+
+import json
+import logging
+import math
+import os
+import sys
+
+from AppKit import NSColor, NSView, NSWindowCollectionBehaviorCanJoinAllSpaces, NSWindowCollectionBehaviorFullScreenAuxiliary, NSWindowCollectionBehaviorStationary
+from Foundation import NSMakeRect
+from Quartz import CACurrentMediaTime, CAKeyframeAnimation, CALayer, CAMediaTimingFunction, CATransaction
+from WebKit import WKSnapshotConfiguration
+
+from .constants import NONACTIVATING_PANEL, STATUS_LEVEL
+from .surfaces import _OverlayPanel, js_literal
+
+log = logging.getLogger(__name__)
+
+# When each part of the movement starts and ends, in seconds. The two steps overlap, so it never comes to a stop halfway.
+#   close / open: the height (and the buttons gathering or spreading); swipe: into or out of the screen edge;
+#   buttons / tab: the two contents fading
+HIDE = {"close": (0.0, 0.28), "swipe": (0.15, 0.46), "buttons": (0.02, 0.22), "tab": (0.14, 0.32)}
+SHOW = {"swipe": (0.0, 0.28), "open": (0.13, 0.50), "buttons": (0.19, 0.38), "tab": (0.07, 0.22)}
+BOUNCE = {"close": 8.0, "swipe": 6.0, "open": 10.0}  # how far (points) each step runs past its target before settling
+MOST = 0.15  # ...but never more than this share of the way (a turn-around may have hardly any way to go)
+PEAK = 0.66  # the point of a step at which it is furthest past
+EASE = (0.37, 0.0, 0.63, 1.0)  # Core Animation's version of smooth(), used between the knots of a movement
+SLACK = 40.0  # room around the movement for the bounce and the shadow
+TURN = 0.0005  # how often Python's threads take turns while a movement is being set up (see Slide._hurry)
+
+BAR_RADIUS, TAB_RADIUS = 20.0, 14.0
+GATHERED = 0.45  # the buttons' size once they have gathered in the middle
+
+
+def smooth(u: float) -> float:
+    """Ease in and out: starts and ends at rest."""
+    return (1 - math.cos(math.pi * min(max(u, 0.0), 1.0))) / 2
+
+
+def bounce(u: float, over: float) -> float:
+    """Ease in, run a little past the target, ease back onto it. At rest at the start, at the furthest point and at the end."""
+    u = min(max(u, 0.0), 1.0)
+    if u < PEAK:
+        return (1 + over) * smooth(u / PEAK)
+    return 1 + over - over * smooth((u - PEAK) / (1 - PEAK))
+
+
+def duration(hiding: bool) -> float:
+    return max(end for _start, end in (HIDE if hiding else SHOW).values())
+
+
+def rest_pose(tab: bool, gap: float, y: float, w: float, h: float) -> dict:
+    """The bar (or the tab) standing still. gap: from the screen edge to its near side; y: its middle, in screen coordinates;
+    tail: how far its shell reaches past the edge (the tab is square against the edge: its corners there are off the screen)."""
+    return {"gap": gap, "y": y, "w": w, "h": h, "tail": TAB_RADIUS if tab else 0.0, "radius": TAB_RADIUS if tab else BAR_RADIUS,
+            "buttons": 0.0 if tab else 1.0, "scale": GATHERED if tab else 1.0, "tab": 1.0 if tab else 0.0}
+
+
+def pose_at(a: dict, b: dict, hiding: bool, t: float) -> dict:
+    """Where everything is t seconds into the movement from pose a to pose b."""
+    steps = HIDE if hiding else SHOW
+
+    def at(step):
+        start, end = steps[step]
+        return (t - start) / (end - start)
+
+    def springy(step, way):
+        return bounce(at(step), min(BOUNCE[step] / way, MOST) if way else 0.0)
+
+    height = "close" if hiding else "open"
+    h = springy(height, abs(b["h"] - a["h"]))
+    s = springy("swipe", abs((b["gap"] + b["w"]) - (a["gap"] + a["w"])))  # the side facing the middle of the screen is what you see move
+    how = {"h": h, "scale": h, "y": smooth(at(height)), "gap": s, "w": s, "tail": s, "radius": smooth(at("swipe")),
+           "buttons": smooth(at("buttons")), "tab": smooth(at("tab"))}
+    return {k: a[k] + (b[k] - a[k]) * how[k] for k in a}
+
+
+def knots(hiding: bool, step: str, springy: bool) -> list:
+    """The moments that describe one step: between each two of them a value only eases from one to the other. So Core
+    Animation needs no more than these (and building the animation costs next to nothing)."""
+    start, end = (HIDE if hiding else SHOW)[step]
+    inner = [start, start + PEAK * (end - start), end] if springy else [start, end]
+    return sorted({0.0, duration(hiding), *inner})
+
+
+class _StageView(NSView):
+    clicked = None
+
+    def acceptsFirstMouse_(self, event):
+        return True
+
+    def mouseDown_(self, event):
+        if self.clicked:
+            self.clicked()
+
+
+class _Stage:
+    """The stand-in panel. Its window stops at the screen edge, so whatever goes past the edge is simply cut off."""
+
+    def __init__(self, frame, capturable: bool, clicked):
+        self.hiding = True  # which way the movement being played goes
+        p = _OverlayPanel.alloc().initWithContentRect_styleMask_backing_defer_(frame, NONACTIVATING_PANEL, 2, False)
+        p.setReleasedWhenClosed_(False)
+        p.setFloatingPanel_(True)
+        p.setHidesOnDeactivate_(False)
+        p.setLevel_(STATUS_LEVEL)
+        p.setCollectionBehavior_(NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorStationary)
+        p.setOpaque_(False)
+        p.setBackgroundColor_(NSColor.clearColor())
+        p.setHasShadow_(False)  # the shell layer casts its own, which moves with it
+        p.setAnimationBehavior_(2)  # none: it must appear and go at once
+        p.setSharingType_(1 if (capturable or os.environ.get("MT_OVERLAY_CAPTURABLE")) else 0)
+        view = _StageView.alloc().initWithFrame_(NSMakeRect(0, 0, frame.size.width, frame.size.height))
+        view.clicked = clicked
+        view.setLayer_(CALayer.layer())
+        view.setWantsLayer_(True)
+        p.setContentView_(view)
+        self.panel, self.frame = p, frame
+
+        def colour(r, g, b, alpha=1.0):
+            return NSColor.colorWithSRGBRed_green_blue_alpha_(r / 255, g / 255, b / 255, alpha).CGColor()
+
+        self.shell, self.clip = CALayer.layer(), CALayer.layer()
+        self.shell.setBackgroundColor_(colour(30, 31, 36))  # the same as .bar and .tab in overlay.css
+        self.shell.setBorderColor_(colour(255, 255, 255, 0.14))
+        self.shell.setBorderWidth_(1.0)
+        self.shell.setShadowOpacity_(0.32)
+        self.shell.setShadowRadius_(9.0)
+        self.shell.setShadowOffset_((0.0, -4.0))
+        self.clip.setMasksToBounds_(True)
+        self.bar, self.tab = CALayer.layer(), CALayer.layer()
+        self.clip.addSublayer_(self.bar)
+        self.clip.addSublayer_(self.tab)
+        view.layer().addSublayer_(self.shell)
+        view.layer().addSublayer_(self.clip)
+
+    def picture(self, tab: bool, image, w: float, h: float) -> None:
+        """The contents of one layout, from a snapshot of the page: all of it except its border, which the shell draws."""
+        layer = self.tab if tab else self.bar
+        cg = image.CGImageForProposedRect_context_hints_(None, None, None)
+        cg = cg[0] if isinstance(cg, tuple) else cg
+        mask = CALayer.layer()
+        mask.setBackgroundColor_(NSColor.blackColor().CGColor())
+        mask.setFrame_(NSMakeRect(1.5, 1.5, w - 3, h - 3))
+        mask.setCornerRadius_((TAB_RADIUS if tab else BAR_RADIUS) - 1.5)
+        CATransaction.begin()
+        CATransaction.setDisableActions_(True)
+        layer.setContents_(cg)
+        layer.setBounds_(NSMakeRect(0, 0, w, h))
+        layer.setMask_(mask)
+        CATransaction.commit()
+
+    def _values(self, pose: dict, side: str, edge: float) -> dict:
+        """What every animated property of the layers is in one pose: (layer, key path) -> (value, the step it moves with,
+        whether that step bounces it)."""
+        ox, oy = self.frame.origin.x, self.frame.origin.y
+        inward = -1 if side == "right" else 1  # from the edge towards the middle of the screen
+        near, far = edge + inward * pose["gap"], edge + inward * (pose["gap"] + pose["w"])
+        past = near - inward * pose["tail"]
+        left, width = min(far, past) - ox, abs(far - past)
+        y, h = pose["y"] - oy, pose["h"]
+        middle = (near + far) / 2 - ox
+        height = "close" if self.hiding else "open"
+        across, down, still = ("swipe", True), (height, True), (height, False)
+        out = {}
+        for layer, inset in ((self.shell, 0), (self.clip, 1)):  # the clipping layer sits just inside the border
+            out[layer, "position.x"] = (left + width / 2, *across)
+            out[layer, "bounds.size.width"] = (width - 2 * inset, *across)
+            out[layer, "position.y"] = (y, *still)
+            out[layer, "bounds.size.height"] = (h - 2 * inset, *down)
+            out[layer, "cornerRadius"] = (pose["radius"] - inset, "swipe", False)
+        for layer, fade in ((self.bar, "buttons"), (self.tab, "tab")):
+            out[layer, "position.x"] = (middle - left - 1, *across)  # centred on the part you can see
+            out[layer, "position.y"] = (h / 2 - 1, *down)
+            out[layer, "opacity"] = (pose[fade], fade, False)
+        out[self.bar, "transform.scale"] = (pose["scale"], *down)
+        return out
+
+    def stand(self, pose: dict, side: str, edge: float) -> None:
+        CATransaction.begin()
+        CATransaction.setDisableActions_(True)
+        for (layer, key), (value, _step, _springy) in self._values(pose, side, edge).items():
+            layer.setValue_forKeyPath_(value, key)
+        CATransaction.commit()
+
+    def play(self, a: dict, b: dict, side: str, edge: float) -> None:
+        """Hand the whole movement from pose a to pose b to Core Animation."""
+        total, seen = duration(self.hiding), {}
+
+        def values(t):
+            if t not in seen:
+                seen[t] = self._values(pose_at(a, b, self.hiding, t), side, edge)
+            return seen[t]
+
+        self.stand(b, side, edge)  # where the layers stay once the animation is over
+        ease = CAMediaTimingFunction.functionWithControlPoints____(*EASE)
+        CATransaction.begin()
+        for (layer, key), (_value, step, springy) in values(0.0).items():
+            moments = knots(self.hiding, step, springy)
+            animation = CAKeyframeAnimation.animationWithKeyPath_(key)
+            animation.setValues_([values(t)[layer, key][0] for t in moments])
+            animation.setKeyTimes_([t / total for t in moments])
+            animation.setTimingFunctions_([ease] * (len(moments) - 1))
+            animation.setDuration_(total)
+            layer.addAnimation_forKey_(animation, key)
+        CATransaction.commit()
+        CATransaction.flush()
+
+    def close(self) -> None:
+        self.panel.orderOut_(None)
+        self.panel.close()
+
+
+class Slide:
+    """One hide or show. First a picture of what is there now is taken and the stand-in put exactly over it; then the real bar,
+    now invisible, is laid out the other way at the place it will end, and pictured too; then the stand-in moves."""
+
+    def __init__(self, bar, hiding: bool):
+        self.bar, self.hiding = bar, hiding
+        self.stage = None
+        self.rendering = False  # False until the first picture is taken: the page must not change before that
+        self.moving = False
+        self.done = False
+        self._timers = []
+        self._poses = {}  # False: the bar at rest, True: the tab
+        self._sizes = {}
+        self._images = {}
+        self._from = self._to = None
+        self._began = 0.0
+        self._turn = None  # the interpreter's own thread turn length, while it is shortened
+
+    # ---- getting ready
+    def _hurry(self, on: bool) -> None:
+        """Setting up takes a few dozen calls into macOS, and after each one this thread waits for its turn to run Python again:
+        5 ms a time when something else (a meeting being processed) is busy, which adds up to half a second before anything
+        moves. Shorter turns for those few moments keep the start prompt; once it moves, Python is not involved."""
+        if on and self._turn is None:
+            self._turn = sys.getswitchinterval()
+            sys.setswitchinterval(min(self._turn, TURN))
+        elif not on and self._turn is not None:
+            sys.setswitchinterval(self._turn)
+            self._turn = None
+
+    def begin(self) -> None:
+        self._hurry(True)
+        self._timers.append(self.bar.later(1.5, self._give_up))
+        self.bar.surface.eval("window.__setHover && window.__setHover(null)")  # a lit button must not be in the picture
+        f = self.bar.surface.panel.frame()
+        old = not self.hiding  # the layout on screen now: True is the tab
+        self._sizes[old] = (f.size.width, f.size.height)
+        self._poses[old] = self._pose(old, f)
+        self._picture(old, self._laid_out)
+
+    def _edge(self) -> float:
+        v = self.bar._screen().visibleFrame()
+        return v.origin.x + v.size.width if self.bar.side == "right" else v.origin.x
+
+    def _pose(self, tab: bool, f) -> dict:
+        gap = self._edge() - (f.origin.x + f.size.width) if self.bar.side == "right" else f.origin.x - self._edge()
+        return rest_pose(tab, gap, f.origin.y + f.size.height / 2, f.size.width, f.size.height)
+
+    def _picture(self, tab: bool, then) -> None:
+        def taken(image, error):
+            if self.done:
+                return
+            if image is None:
+                log.warning("Could not picture the bar, so it will not slide: %s", error)
+                self._give_up()
+                return
+            self._images[tab] = image
+            then()
+
+        self.bar.surface.web.takeSnapshotWithConfiguration_completionHandler_(WKSnapshotConfiguration.alloc().init(), self._guard(taken))
+
+    def _guard(self, fn):
+        def call(*args):
+            try:
+                fn(*args)
+            except Exception:
+                log.exception("The bar could not slide")
+                self._give_up()
+
+        return call
+
+    def _laid_out(self) -> None:
+        """The first picture is in: cover the bar with it, then have the page switch to the other layout."""
+        old = not self.hiding
+        pose = self._poses[old]
+        edge, w, h = self._edge(), *self._sizes[old]
+        wide = pose["gap"] + w + SLACK + 60
+        x = edge - wide if self.bar.side == "right" else edge
+        v = self.bar._screen().frame()
+        self.stage = _Stage(NSMakeRect(x, v.origin.y, wide, v.size.height), self.bar.capturable, self._clicked)
+        self.stage.picture(old, self._images[old], w, h)
+        self.stage.hiding = self.hiding
+        self.stage.stand(pose, self.bar.side, edge)
+        self.stage.panel.orderFrontRegardless()
+        CATransaction.flush()
+        self._timers.append(self.bar.later(0.02, self._guard(self._switch)))  # the stand-in is on screen before the bar goes
+
+    def _switch(self) -> None:
+        if self.done:
+            return
+        panel = self.bar.surface.panel
+        panel.setAlphaValue_(0.0)
+        panel.setIgnoresMouseEvents_(True)
+        self.rendering = True
+        js = f"JSON.stringify(window.__layout({js_literal(self.bar.page_state())}))"
+
+        def measured(result, error):
+            if self.done:
+                return
+            if result is None:
+                log.warning("Could not measure the bar, so it will not slide: %s", error)
+                self._give_up()
+                return
+            self.bar.set_size(*json.loads(result))
+            self._sizes[self.hiding] = self.bar.size
+            panel.setFrame_display_(self.bar.target_frame(), True)
+            self._poses[self.hiding] = self._pose(self.hiding, panel.frame())  # macOS may have rounded it
+            self._picture(self.hiding, self._start)
+
+        self.bar.surface.web.evaluateJavaScript_completionHandler_(js, self._guard(measured))
+
+    # ---- moving
+    def _start(self) -> None:
+        self.stage.picture(self.hiding, self._images[self.hiding], *self._sizes[self.hiding])
+        self._move(self._poses[not self.hiding], self._poses[self.hiding])
+
+    def _move(self, a: dict, b: dict) -> None:
+        self._cancel_timers()
+        self.moving = True
+        self._from, self._to = a, b
+        seconds = duration(self.hiding)
+        self._began = CACurrentMediaTime()
+        self.stage.hiding = self.hiding
+        self.stage.play(a, b, self.bar.side, self._edge())
+        self._timers.append(self.bar.later(seconds + 0.02, self.finish))
+        self._hurry(False)
+
+    def pose_now(self) -> dict:
+        return pose_at(self._from, self._to, self.hiding, CACurrentMediaTime() - self._began)
+
+    def _clicked(self) -> None:
+        self.bar.set_hidden(not self.bar.hidden)
+
+    def turn_around(self) -> None:
+        """Asked the other way while moving: head back from wherever it has got to (both pictures are already there)."""
+        if not self.moving:  # it had hardly started: just be there
+            self.bar.end_slide()
+            return
+        here = self.pose_now()
+        self.hiding = not self.hiding
+        self.bar.set_size(*self._sizes[self.hiding])
+        self.bar.surface.eval(f"window.__layout && window.__layout({js_literal(self.bar.page_state())})")
+        panel = self.bar.surface.panel
+        panel.setFrame_display_(self.bar.target_frame(), True)
+        self._poses[self.hiding] = self._pose(self.hiding, panel.frame())
+        self._move(here, self._poses[self.hiding])
+
+    # ---- the end
+    def _give_up(self) -> None:
+        if not self.done:
+            self.bar.end_slide()
+
+    def finish(self) -> None:
+        if not self.done:
+            self.bar.end_slide()
+
+    def _cancel_timers(self) -> None:
+        for timer in self._timers:
+            timer.invalidate()
+        self._timers = []
+
+    def close(self) -> None:
+        """Take the stand-in away and give the real bar back (Bar.end_slide puts it in place first)."""
+        self.done = True
+        self._cancel_timers()
+        self._hurry(False)
+        panel = self.bar.surface.panel
+        panel.setAlphaValue_(1.0)
+        panel.setIgnoresMouseEvents_(False)
+        panel.invalidateShadow()
+        if self.stage is not None:
+            stage, self.stage = self.stage, None
+            if panel.isVisible():
+                self.bar.later(0.05, stage.close)  # the bar is drawn underneath before the stand-in goes
+            else:
+                stage.close()
+
