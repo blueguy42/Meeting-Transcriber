@@ -10,10 +10,13 @@
   document.addEventListener("mouseup", () => setTimeout(release, 0), true);
 
   let lastJson = "";
+  // What makes one spec the same as another for drawing: everything but where a playing sample has got to (it changes with every push; the progress
+  // reports move it on their own, and drawing the panel again would flicker the buttons under the pointer and set the marker back).
+  function specKey(s) { return JSON.stringify({ ...s, fresh: false }, function (k, v) { return k === "at" && this && this.peaks ? undefined : v; }); }
   window.render = function (s) {
     if (pressing && s.kind === "status") { deferred = s; return; }
     if (s.kind === "docs" || s.kind === "status" || s.kind === "ctl") {
-      const json = JSON.stringify({ ...s, fresh: false });
+      const json = specKey(s);
       if (!s.fresh && json === lastJson && spec && spec.kind === s.kind) { report(); return; }  // nothing changed: leave the buttons alone (a fresh one always draws, to slide in)
       lastJson = json;
       if (s.kind === "docs" && spec && spec.kind === "docs" && patchDocs(s)) { spec = { ...s, fresh: false }; report(); return; }

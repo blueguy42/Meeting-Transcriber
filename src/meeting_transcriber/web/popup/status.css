@@ -98,8 +98,9 @@
   .lis .qm { font-size: 11.5px; color: #64a8ff; }
   .lis .qbox:not(.cut) .qm { display: block; margin-top: 2px; }
   .lis .qbox.cut .qm { position: absolute; right: 4px; bottom: 2px; line-height: 1.4; }  /* no background of its own: the hover tint shows through */
-  .lis .quote.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-    /* the end of the second line fades out under "…Show More" (a mask, so nothing opaque covers the hover tint) */
+  .lis .quote.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* only a line that is really cut fades out under "…Show More" (a mask, so nothing opaque covers the hover tint); one or two lines are left whole */
+  .lis .qbox.long.cut .quote.clamp {
     -webkit-mask-image: linear-gradient(#000, #000), linear-gradient(90deg, #000 calc(100% - 124px), transparent calc(100% - 86px));
     -webkit-mask-size: 100% calc(100% - 1.4em), 100% 1.4em; -webkit-mask-position: 0 0, 0 100%; -webkit-mask-repeat: no-repeat; }
   .lis .meta { font-size: 11.5px; color: #a9aab4; margin-top: 3px; }

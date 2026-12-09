@@ -408,6 +408,7 @@ class Popups(unittest.TestCase):
         self.finished_meeting(self.open_block())
         self.evaluate("document.querySelector('.sph').click()")
         self.assertFalse(self.evaluate("!!document.querySelector('.lis .qm')"))
+        self.assertEqual(self.evaluate("getComputedStyle(document.querySelector('.lis .quote')).webkitMaskImage"), "none")  # nothing fades out: the whole line is shown
 
     def test_the_list_scrolls_to_show_the_current_sample_when_it_changes(self):
         many = [{"start": 10.0 * k, "at": f"00:{k:02d}", "clear": True, "text": f"Sample line number {k}"} for k in range(40)]
@@ -455,9 +456,9 @@ class Popups(unittest.TestCase):
         self.assertEqual(self.evaluate("document.querySelector('.lis .ab').textContent"), "3.0 / 6.0s · only this voice")
         self.assertEqual(self.evaluate("document.querySelector('.lis .wv .bs.bl').style.clipPath"), "inset(0px 50% 0px 0px)")  # cut at the marker, half way
         self.assertEqual(self.evaluate("document.querySelector('.lis .wv .ph').style.left"), "50%")
-        self.finished_meeting(self.open_block(at=1.5))  # drawn again while it plays: it stays where it has got to
+        self.finished_meeting(self.open_block(at=1.5))  # the once-a-second push with an older position: the marker stays where the reports put it
         pump(0.3)
-        self.assertEqual(self.evaluate("document.querySelector('.lis .wv .ph').style.left"), "25%")
+        self.assertEqual(self.evaluate("document.querySelector('.lis .wv .ph').style.left"), "50%")
 
     def test_a_redraw_while_it_plays_keeps_the_marker_where_the_sound_is(self):
         long = "A fairly long sentence that goes on and on about the vendor contract and the budget. " * 6
@@ -471,12 +472,23 @@ class Popups(unittest.TestCase):
         self.assertEqual(self.evaluate("document.querySelector('.lis .wv .ph').style.left"), "75%")
         self.assertEqual(self.evaluate("document.querySelector('.lis .wv .bs.bl').style.clipPath"), "inset(0px 25% 0px 0px)")
 
+    def test_a_push_that_only_moves_the_playing_position_does_not_draw_the_panel_again(self):
+        self.finished_meeting(self.open_block(at=1.0), canPlay=True)
+        self.evaluate("document.querySelector('.sph').click()")
+        pump(0.5)
+        self.evaluate("document.querySelector('.lis .pb').dataset.mark = 'same'")
+        self.host.status_jobs[0]["speakers"][1]["open"]["at"] = 2.0  # the once-a-second push: the sound has moved on
+        self.bar.status.render_tabs()
+        pump(0.3)
+        self.assertEqual(self.evaluate("document.querySelector('.lis .pb').dataset.mark"), "same")  # the same elements: nothing flickered
+
     def test_a_deleted_recording_dims_the_player_and_a_single_sample_has_no_navigation(self):
         self.finished_meeting(self.open_block(count=1, samples=self.open_block()["samples"][:1]), canPlay=False)
         self.evaluate("document.querySelector('.sph').click()")
         self.assertTrue(self.evaluate("document.querySelector('.lis .pb').classList.contains('off')"))
-        self.assertFalse(self.evaluate("!!document.querySelector('.lis .map')"))
-        self.assertEqual(self.evaluate("document.querySelector('.lis .meta').textContent"), "6.0s · only this voice")  # no strip to carry it: it stays under the words
+        self.assertEqual(self.evaluate("document.querySelectorAll('.lis .map i').length"), 1)  # the meeting strip is there too, with the one sample on it
+        self.assertEqual(self.evaluate("document.querySelector('.lis .mapl').textContent"), "00:006.0s · only this voice03:20")
+        self.assertFalse(self.evaluate("document.querySelector('.lis .map').classList.contains('sp')"))  # but nothing to pick on it
         self.assertFalse(self.evaluate("!!document.querySelector('.lis .lh')"))
         self.assertFalse(self.evaluate("!!document.querySelector('.lis .cp')"))  # no 3 s chips without a recording, only the dimmed play button
 

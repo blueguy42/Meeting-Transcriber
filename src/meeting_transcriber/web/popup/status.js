@@ -76,7 +76,7 @@
       '<div class="sp mi' + (o.order === "time" ? " on" : "") + '" data-local="ord" data-job="' + id + '" data-arg="' + esc(label) + '" data-v="time" role="button"><span class="ck">' + (o.order === "time" ? "✓" : "") + '</span><span>Chronological</span></div></div>' : "";
     const rest = o.now.clear ? "only this voice" : "someone else talks too", secs = o.secs || 1;
     const about = aboutText(r.playing ? o.at || 0 : null, secs, rest);  // how long, and how far it has got while it plays (with a strip it is shown on it, in the middle)
-    const quote = '<div><div class="qbox"><div class="quote' + (quoteMore ? "" : " clamp") + '">“' + esc(o.now.text) + "”</div></div>" + (many ? "" : '<div class="meta ab" data-rest="' + rest + '">' + about + "</div>") + "</div>";
+    const quote = '<div><div class="qbox"><div class="quote' + (quoteMore ? "" : " clamp") + '">“' + esc(o.now.text) + "”</div></div></div>";
     const playing = r.playing && !r.paused;
     const pb = '<span class="sp pb' + (r.playing && !r.paused ? " on" : "") + (can ? "" : " off") + '" ' + A("play") + ' data-tip="' + esc(can ? (playing ? "Pause" : "Play") : "No recording") + '" role="button" aria-label="' + (playing ? "Pause" : "Play") + '">' + (playing ? P_PAUSE_L : P_PLAY_L) + "</span>";
     const player = '<div class="pl"><div class="sp wv' + (can ? "" : " off") + (r.playing ? " live" : "") + '" ' + (can ? A("seek", "0", ' data-seek="1"') : "") + ' role="slider" aria-label="Position in the sample">' + waveBars(o) + "</div></div>";
@@ -87,10 +87,10 @@
     const more = '<div class="chips">' + (can ? chip("before", P_LEFT_S) : "") + pb + (can ? chip("after", P_RIGHT_S) : "") +
       (can && (o.before || o.after) ? '<span class="sp cp rs" data-tip="Reset" ' + A("more", "reset") + ' role="button">Reset</span>' : "") + "</div>";
     let strip = "";
-    if (many) {
+    {
       const ticks = o.samples.map((s, i) => '<i class="' + (i === o.pos ? "c " : "") + (s.clear ? "" : "o") + '" style="left:' + (s.start / o.total * 100).toFixed(2) + '%"></i>').join("");
       const here = o.samples[o.pos].start;
-      strip = '<div><div class="mapn"><span style="left:clamp(14px, ' + (here / o.total * 100).toFixed(2) + '%, calc(100% - 14px))">' + mmss(here) + '</span></div><div class="sp map" ' + A("map", "0", ' data-map="1"') + ' role="button" aria-label="Pick a sample by where it is in the meeting">' + ticks + '</div><div class="mapl"><span>00:00</span><span class="ab" data-rest="' + rest + '">' + about + '</span><span>' + mmss(o.total) + "</span></div></div>";
+      strip = '<div><div class="mapn"><span style="left:clamp(14px, ' + (here / o.total * 100).toFixed(2) + '%, calc(100% - 14px))">' + mmss(here) + '</span></div><div class="' + (many ? "sp " : "") + 'map" ' + (many ? A("map", "0", ' data-map="1"') + ' role="button" aria-label="Pick a sample by where it is in the meeting"' : "") + '>' + ticks + '</div><div class="mapl"><span>00:00</span><span class="ab" data-rest="' + rest + '">' + about + '</span><span>' + mmss(o.total) + "</span></div></div>";
     }
     let list = "";
     if (many) {
@@ -132,7 +132,7 @@
     const l2 = wrap.querySelector(".lst");
     if (l2) l2.scrollTop = keepList;
     window.__fitList();
-    lastJson = "";
+    lastJson = specKey(spec);  // what is on screen is what this spec draws: the next push of the same thing changes nothing
     report();
   }
   function toggleSpeakers(id) {
