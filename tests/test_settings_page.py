@@ -1,6 +1,7 @@
 """Word groups (config file, validation, the settings page), the Claude model choice and what needs a restart."""
 
 import json
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -12,7 +13,7 @@ from Foundation import NSDate, NSMakeRect, NSRunLoop
 from WebKit import WKWebView, WKWebViewConfiguration
 
 from meeting_transcriber import web
-from meeting_transcriber.settings import api, config
+from meeting_transcriber.settings import api, claude_models, config
 from meeting_transcriber.settings.model import Settings
 
 
@@ -58,6 +59,14 @@ class WordGroups(InAFolder):
                 api._check("word_groups", bad)
 
 
+ENTRIES = [
+    {"value": "default", "resolvedModel": "claude-sonnet-5-5", "displayName": "Default (recommended)", "description": "Sonnet 5.5 · Efficient"},
+    {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5", "description": "For complex work"},
+    {"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5", "description": "For simpler tasks"},
+    {"value": "claude-haiku-4-5", "resolvedModel": "claude-haiku-4-5", "displayName": "Haiku 4.5", "description": "Fastest"},
+]
+
+
 class ClaudeChoice(InAFolder):
     def home(self, settings: str | None):
         home = Path(tempfile.mkdtemp())
@@ -72,6 +81,51 @@ class ClaudeChoice(InAFolder):
         for text in (None, "{broken", "[]", "{}"):
             with mock.patch.object(api.Path, "home", return_value=self.home(text)), mock.patch.dict(api.os.environ, {}, clear=True):
                 self.assertEqual(api.claude_default(), "", text)
+
+    def test_the_list_is_claude_codes_own_and_the_default_gets_its_model_name(self):
+        got = claude_models.choices(ENTRIES)
+        self.assertEqual([m["value"] for m in got["models"]], ["opus", "sonnet", "claude-haiku-4-5"])
+        self.assertEqual(got["default"], "Sonnet 5.5")
+        self.assertEqual(claude_models.choices(ENTRIES, "opus")["default"], "Opus 5.5")
+        self.assertEqual(claude_models.choices(ENTRIES, "claude-opus-5-5")["default"], "Opus 5.5")
+        self.assertEqual(claude_models.choices(ENTRIES, "something-else")["default"], "something-else")
+        self.assertEqual(claude_models.choices(ENTRIES[:1])["default"], "Sonnet 5.5")  # only in its description
+
+    def fake(self, body: str) -> str:
+        script = Path(tempfile.mkdtemp()) / "claude"
+        script.write_text(f"#!{sys.executable}\nimport json, sys, time\n{body}\n")
+        script.chmod(0o755)
+        return str(script)
+
+    def test_claude_code_is_asked_without_a_prompt(self):
+        claude = self.fake(f"""req = json.loads(sys.stdin.read())
+assert req["request"] == {{"subtype": "initialize"}}
+print("not json")
+print(json.dumps({{"type": "control_response", "response": {{"response": {{"models": {ENTRIES!r}}}}}}}))""")
+        self.assertEqual(claude_models.ask(claude), ENTRIES)
+
+    def test_why_there_is_no_list_is_said(self):
+        for body, why in (("sys.exit('error: unknown option')", "unknown option"), ("pass", "does not list its models"),
+                          ("time.sleep(30)", "too long")):
+            with self.assertRaisesRegex(RuntimeError, why):
+                claude_models.ask(self.fake(body), timeout=3)
+        with self.assertRaisesRegex(RuntimeError, "could not be started"):
+            claude_models.ask("/nowhere/claude")
+        with mock.patch.object(config, "find_claude", return_value=None), self.assertRaisesRegex(RuntimeError, "not found"):
+            api.models()
+
+    def test_the_window_answers_once_claude_code_has(self):
+        from meeting_transcriber.settings import window
+
+        shown, replies = window.SettingsWindow(), []
+        shown._reply = lambda *a: replies.append(a)
+        with mock.patch.object(api, "models", return_value={"models": [], "default": "x"}):
+            shown.handle(json.dumps({"op": "claude_models", "id": 7}))
+            for _ in range(60):
+                NSRunLoop.mainRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(0.05))
+                if replies:
+                    break
+        self.assertEqual(replies, [(7, True, {"models": [], "default": "x"})])
 
     def test_the_names_with_brackets_are_accepted(self):
         api.save_values({"claude_model": "opus[1m]"})
@@ -172,16 +226,33 @@ class Page(InAFolder):
         self.assertTrue(off("others_numbering"))
         self.assertFalse(off("others_label"))
 
-    def test_the_model_list_names_the_default_and_keeps_a_full_model_name(self):
-        self.assertIn("Claude Code default (Haiku)", self.js("document.getElementById('claude_model').options[0].textContent"))
-        values = self.js("Array.from(document.getElementById('claude_model').options).map(o => o.value).join(' ')").split(" ")
-        for name in ("fable", "opus", "sonnet", "haiku", "best", "opus[1m]", "sonnet[1m]", "opusplan", "__other"):
-            self.assertIn(name, values)
-        self.assertEqual(self.collect()["claude_model"], "claude-something-9")  # under Other…
-        self.js("const s = document.getElementById('claude_model'); s.value = 'sonnet'; s.dispatchEvent(new Event('change'))")
-        self.assertEqual(self.collect()["claude_model"], "sonnet")
-        self.assertTrue(self.js("document.getElementById('claude_model_other').hidden"))
+    def options(self):
+        return self.js("Array.from(document.getElementById('claude_model').options).map(o => o.textContent).join('|')").split("|")
 
+    def hint_under_the_model(self):
+        return self.js("document.getElementById('claudeModelHint').textContent")
+
+    def answer(self, result):
+        self.js(f"++asked; showModels({json.dumps(result)})")
+
+    def test_the_model_list_is_what_claude_code_answers(self):
+        self.answer(claude_models.choices(ENTRIES))
+        self.assertEqual(self.options(), ["Claude Code default (Sonnet 5.5)", "Opus 5.5", "Sonnet 5.5", "Haiku 4.5",
+                                          "claude-something-9 (not in Claude Code’s list)"])
+        self.assertEqual(self.collect()["claude_model"], "claude-something-9")  # a saved name is not changed behind your back
+        self.js("const s = document.getElementById('claude_model'); s.value = 'opus'; s.dispatchEvent(new Event('change'))")
+        self.assertEqual(self.hint_under_the_model(), "For complex work")
+        self.answer(claude_models.choices(ENTRIES))  # a later answer keeps a choice not yet saved
+        self.assertEqual(self.collect()["claude_model"], "opus")
+        api.save_values(self.collect())
+
+    def test_while_asking_or_without_an_answer_the_saved_model_stays(self):
+        self.answer(None)
+        self.assertEqual(self.options(), ["Claude Code default (haiku)", "claude-something-9"])
+        self.assertIn("Asking Claude Code", self.hint_under_the_model())
+        self.answer({"error": "Claude Code was not found."})
+        self.assertIn("Claude Code was not found.", self.hint_under_the_model())
+        self.assertEqual(self.collect()["claude_model"], "claude-something-9")
 
 if __name__ == "__main__":
     unittest.main()

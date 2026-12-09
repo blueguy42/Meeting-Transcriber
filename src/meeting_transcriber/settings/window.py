@@ -7,6 +7,7 @@ open port. Every request is validated in settings/api.py.
 import logging
 import json
 import subprocess
+import threading
 from pathlib import Path
 
 import objc
@@ -20,6 +21,7 @@ from AppKit import (
     NSWindow,
 )
 from Foundation import NSObject
+from PyObjCTools import AppHelper
 from WebKit import WKUserContentController, WKWebView, WKWebViewConfiguration
 
 from ..web import load_page
@@ -113,6 +115,9 @@ class SettingsWindow:
                     self.on_change()
                 if isinstance(result, dict) and "values" in result:
                     result["restart_needed"] = self.needs_restart(result["values"])
+            elif op == "claude_models":
+                threading.Thread(target=self._list_models, args=(rid,), daemon=True).start()
+                return  # answered when Claude Code has
             elif op == "choose_folder":
                 result = self._choose_folder()
             elif op == "choose_file":
@@ -133,6 +138,16 @@ class SettingsWindow:
 
     def _reply(self, rid, ok: bool, payload) -> None:
         self.web.evaluateJavaScript_completionHandler_(f"window.__reply({_js(rid)}, {_js(ok)}, {_js(payload)})", None)
+
+    def _list_models(self, rid) -> None:
+        try:
+            ok, payload = True, api.models()
+        except RuntimeError as e:
+            ok, payload = False, str(e)
+        except Exception as e:
+            log.exception("Listing Claude models failed")
+            ok, payload = False, f"Unexpected error: {e}"
+        AppHelper.callAfter(self._reply, rid, ok, payload)
 
     def _choose_folder(self):
         panel = NSOpenPanel.openPanel()

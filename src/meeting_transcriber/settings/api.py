@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ..meetings.numbering import STYLES
 from ..transcription.prompt import PROMPT_ROOM
-from . import config
+from . import claude_models, config
 from .model import Settings
 
 LANGUAGES = {"auto", "id", "en"}
@@ -22,10 +22,6 @@ HOTKEYS = ("hotkey_record", "hotkey_notes", "hotkey_screenshot", "hotkey_documen
 HOTKEY = re.compile(rf"^(?:{MODIFIER}\+)+(?:[a-z0-9]|<f(?:[1-9]|1[0-9]|20)>)$")
 MAX_PROMPT_CHARS = 20_000
 MAX_GROUPS, MAX_WORDS = 30, 200  # word groups, and words in one group
-# every model name Claude Code documents for --model (besides full model names); Claude Code has no way to list what your plan includes
-CLAUDE_MODELS = [("fable", "Fable · most capable"), ("opus", "Opus · complex work"), ("sonnet", "Sonnet · everyday"), ("haiku", "Haiku · fastest")]
-CLAUDE_MORE_MODELS = [("best", "best · same as Opus"), ("opus[1m]", "opus[1m] · Opus, long context"), ("sonnet[1m]", "sonnet[1m] · Sonnet, long context"),
-                      ("opusplan", "opusplan · acts as Sonnet here")]
 RESTART_ONLY = ("start_muted_mic", "start_muted_system")  # read when the app opens; everything else applies without a restart
 
 # keys the window may read/write
@@ -76,6 +72,14 @@ def claude_default() -> str:
     return named if isinstance(named, str) else ""
 
 
+def models() -> dict:
+    """The models the saved Claude Code offers. Takes a second or two: call it off the main thread."""
+    claude = config.find_claude(config.load())
+    if not claude:
+        raise RuntimeError("Claude Code was not found.")
+    return claude_models.choices(claude_models.ask(claude), claude_default())
+
+
 def snapshot() -> dict:
     cfg = config.load()
     builtin = builtin_prompts()
@@ -90,8 +94,6 @@ def snapshot() -> dict:
         "screen_px": screen_pixels(),
         "claude_found": config.find_claude(cfg) or "",
         "claude_default": claude_default(),
-        "claude_models": CLAUDE_MODELS,
-        "claude_more_models": CLAUDE_MORE_MODELS,
         "speech_room": PROMPT_ROOM,
     }
 

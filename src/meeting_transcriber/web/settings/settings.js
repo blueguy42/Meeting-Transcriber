@@ -156,23 +156,37 @@ $("newGroup").addEventListener("click", async () => {
 });
 
 // ---- Claude: which model, and where Claude Code is
-const OTHER = "__other";
-function fillModels(snap) {
-  const sel = $("claude_model"), value = snap.values.claude_model || "", d = snap.claude_default || "";
+let claudeList = null;       // {models, default} as Claude Code answered, or {error}; null while asking
+let listedFor = null;        // which Claude Code the list is of
+let asked = 0;
+function fillModels() {
+  const sel = $("claude_model"), saved = state.values.claude_model || "";
+  const value = sel.dataset.saved === saved ? sel.value : saved;  // a choice not yet saved survives a refill
+  const models = claudeList?.models ?? [], d = claudeList?.default || state.claude_default || "";
   sel.innerHTML = "";
-  sel.add(new Option("Claude Code default" + (d ? " (" + d.charAt(0).toUpperCase() + d.slice(1) + ")" : "") + (d ? "" : " (its own choice)"), ""));
-  for (const [v, label] of snap.claude_models) sel.add(new Option(label, v));
-  const more = el("optgroup", { label: "More names" });
-  for (const [v, label] of snap.claude_more_models) more.append(new Option(label, v));
-  sel.append(more);
-  sel.add(new Option("Other…", OTHER));
-  const known = [...sel.options].some((o) => o.value === value);
-  sel.value = known ? value : OTHER;
-  $("claude_model_other").value = known ? "" : value;
-  syncModel();
+  sel.add(new Option("Claude Code default" + (d ? ` (${d})` : ""), ""));
+  for (const m of models) sel.add(new Option(m.name, m.value));
+  for (const v of new Set([saved, value])) {
+    if (v && !models.some((m) => m.value === v)) sel.add(new Option(v + (claudeList?.models ? " (not in Claude Code’s list)" : ""), v));
+  }
+  sel.value = value; sel.dataset.saved = saved;
+  describeModel();
 }
-const syncModel = () => { $("claude_model_other").hidden = $("claude_model").value !== OTHER; };
-$("claude_model").addEventListener("change", () => { syncModel(); if ($("claude_model").value === OTHER) $("claude_model_other").focus(); });
+function describeModel() {
+  const m = claudeList?.models?.find((x) => x.value === $("claude_model").value);
+  $("claudeModelHint").textContent = claudeList === null ? "Asking Claude Code which models it has…"
+    : claudeList.error ? "Couldn’t get the list from Claude Code. " + claudeList.error
+    : m ? m.description : "The models your Claude Code offers.";
+}
+function showModels(list) { claudeList = list; fillModels(); }
+async function loadModels() {
+  const mine = ++asked;
+  showModels(null);
+  let list;
+  try { list = await call("claude_models"); } catch (e) { list = { error: e.message }; }
+  if (mine === asked) showModels(list);  // an older answer, for another Claude Code, is dropped
+}
+$("claude_model").addEventListener("change", describeModel);
 function showClaude() {
   const own = $("claude_path").value, path = own || state.claude_found, ok = !!path;
   $("claudeState").textContent = ok ? (own && own !== state.values.claude_path ? "Chosen · save to use it" : "✓ Found") : "✗ Not found";
@@ -219,7 +233,7 @@ function collect() {
   const pending = $("addWord");
   if (pending && openGroup >= 0) addWords(openGroup, pending.value);  // a word typed but not yet entered counts
   v.word_groups = groups;
-  v.claude_model = $("claude_model").value === OTHER ? $("claude_model_other").value.trim() : $("claude_model").value;
+  v.claude_model = $("claude_model").value;
   v.diarize_speakers = Number($("diarize_speakers").value);
   v.screenshot_scale = Number(document.querySelector('input[name="screenshot_scale"]:checked')?.value);
   for (const k of HOTKEYS) v[k] = $(k).dataset.spec;
@@ -230,7 +244,8 @@ function render(snap) {
   const sel = $("default_prompt"); sel.innerHTML = "";
   for (const p of snap.prompts) sel.add(new Option(p.name, p.name));
   fill(snap.values);
-  fillModels(snap);
+  const claude = snap.values.claude_path || snap.claude_found;
+  if (claude !== listedFor) { listedFor = claude; loadModels(); } else fillModels();
   showClaude();
   $("restart").hidden = !snap.restart_needed;
   renderPrompts();
@@ -299,5 +314,5 @@ $("deletePrompt").addEventListener("click", async () => {
 });
 
 // ---- start
-window.start = () => run(async () => render(await call("load")));
+window.start = () => run(async () => { const snap = await call("load"); listedFor = null; render(snap); });  // ask again each time it opens
 window.addEventListener("load", () => { if (window.webkit?.messageHandlers?.bridge) window.start(); });
