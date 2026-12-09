@@ -107,6 +107,29 @@ class Names(unittest.TestCase):
         self.assertEqual(speakers.raw_labels(make("# Transcript\n\n[00:00:03] Me: just me\n"), self.cfg), [])
 
 
+class Milliseconds(unittest.TestCase):
+    def test_a_time_is_written_to_the_millisecond(self):
+        from meeting_transcriber.transcription.segments import fmt_ts
+
+        self.assertEqual(fmt_ts(80.35), "00:01:20.350")
+        self.assertEqual(fmt_ts(3661.0004), "01:01:01.000")
+        self.assertEqual(fmt_ts(59.9996), "00:01:00.000")  # (rounds up into the next minute, not to 00:00:60.000)
+
+    def test_a_line_is_read_with_or_without_them_and_a_sample_starts_exactly_there(self):
+        self.assertEqual(speakers.parse_line("[00:01:20.350] Others 3: hi"), (80.35, "Others 3", "hi"))
+        self.assertEqual(speakers.parse_line("[00:01:20] Others 3: hi"), (80.0, "Others 3", "hi"))
+        m = make("# T\n\n[00:00:10.250] Others 1: Hello there, this is a line.\n[00:00:20] Others 2: And this one is from before.\n")
+        self.assertEqual(speakers.samples(m, Settings(), "Others 1")[0]["start"], 10.25)
+        self.assertEqual(speakers.samples(m, Settings(), "Others 1")[0]["at"], "00:10")
+
+    def test_a_rename_keeps_the_milliseconds_as_they_were_written(self):
+        m = make("# T\n\n[00:00:10.250] Others 1: Hello there, this is a line.\n[00:00:20] Others 2: And this one is from before.\n")
+        speakers.rename(m, Settings(), "Others 1", "Budi")
+        text = m.transcript_file.read_text()
+        self.assertIn("[00:00:10.250] Budi: Hello there", text)
+        self.assertIn("[00:00:20] Others 2: And this", text)
+
+
 class Samples(unittest.TestCase):
     def test_every_line_is_a_sample_the_clearest_first(self):
         m = make()

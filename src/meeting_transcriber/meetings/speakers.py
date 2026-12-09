@@ -15,7 +15,7 @@ from ..settings.model import Settings
 from . import numbering, speaker_store as store
 from .meeting import Meeting
 
-LINE = re.compile(r"^\[(\d+):(\d\d):(\d\d)\] ([^:\n]+): (.*)$")
+LINE = re.compile(r"^(\[(\d+):(\d\d):(\d\d)(?:\.(\d+))?\]) ([^:\n]+): (.*)$")  # (the milliseconds are not there in a transcript from before they were written)
 SAMPLE_MIN = 2.0  # the least: a very short line is still long enough to hear
 CLEAR_GAP = 3.0  # a line is "clear" when nobody else starts talking within this many seconds of its start
 CHARS_PER_SECOND = 15.0  # about how fast people speak, to tell how long a line lasts (the transcript only has where lines start)
@@ -39,11 +39,11 @@ def raw_label(meeting: Meeting, cfg: Settings, voice: int) -> str:
 
 
 def parse_line(line: str) -> tuple[float, str, str] | None:
-    """'[00:01:20] Others 3: Can I add…' -> (80.0, 'Others 3', 'Can I add…'), or None for any other line."""
+    """'[00:01:20.350] Others 3: Can I add…' -> (80.35, 'Others 3', 'Can I add…'), or None for any other line."""
     m = LINE.match(line)
     if not m:
         return None
-    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)), m.group(4), m.group(5)
+    return int(m.group(2)) * 3600 + int(m.group(3)) * 60 + int(m.group(4)) + (int(m.group(5)) / 10 ** len(m.group(5)) if m.group(5) else 0.0), m.group(6), m.group(7)
 
 
 def lines(meeting: Meeting) -> list[tuple[float, str, str]]:
@@ -134,10 +134,10 @@ def _rewrite(meeting: Meeting, labels: list[str | None], names: dict, fallback: 
     for line in path.read_text().splitlines():
         p = LINE.match(line)
         if p:
-            raw, speaker = labels[n], p.group(4)
+            raw, speaker = labels[n], p.group(6)
             n += 1
             new = shown_name(names, raw) if raw else fallback.get(speaker, speaker)
-            line = f"[{p.group(1)}:{p.group(2)}:{p.group(3)}] {new}: {p.group(5)}"
+            line = f"{p.group(1)} {new}: {p.group(7)}"  # (the time is kept as it was written)
         out.append(line)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text("\n".join(out) + "\n")

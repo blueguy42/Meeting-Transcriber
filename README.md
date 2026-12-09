@@ -356,6 +356,11 @@ Click the button for the list. It opens beside the bar with two tabs, and reopen
 - The preview window is **shaped like the file**: a picture or screenshot's own shape; the first page of a PDF or Word file,
   the slide of a PowerPoint, the page the first Excel sheet is set to print on (upright A4 if it does not say); a landscape
   window for text and Markdown. Something very tall or very flat gets a margin, so the title bar still fits.
+- **Pictures, screenshots and text files can be zoomed and given any shape.** Drag the window's edge or corner to make it
+  wider, taller or squarer (a PDF, Word, PowerPoint or Excel preview keeps its page's shape). Zoom with a pinch or a double
+  tap on the trackpad, **⌘ +**, **⌘ −** and **⌘ 0** (back to where it began), or the **−** and **+** buttons in the title
+  bar. A picture fits the window until you zoom it; text wraps at the window's edge. PDF and Office previews are Quick
+  Look's own view, so they use whatever zoom it has.
 - Deleting happens at once, with no questions.
 - **Take screenshot** closes the list while you choose the area, then brings it back with the new picture marked (or unchanged,
   if you cancel). **Add documents…** brings the list back too, scrolled to the new files.
@@ -805,7 +810,7 @@ distance was above that gap in some meetings and joined two people; the *Number 
 `~/Library/Application Support/MeetingTranscriber/models` the first time; if that fails, the transcript is made without
 numbering and says so at the top.
 
-The result is `transcript.md`: `[hh:mm:ss] Speaker: text` lines plus `(screenshot: shots/…)` markers. It is written atomically
+The result is `transcript.md`: `[hh:mm:ss.mmm] Speaker: text` lines (milliseconds, so a speaker's sample starts exactly where the line does; a transcript from before has whole seconds, which still work) plus `(screenshot: shots/…)` markers. It is written atomically
 and only replaced once transcription and speaker separation have both finished.
 
 ### How documents are read

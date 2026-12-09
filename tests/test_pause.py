@@ -106,9 +106,9 @@ class Cancel(unittest.TestCase):
 class Markers(unittest.TestCase):
     def test_pause_lines(self):
         ev = segments.pause_events([{"at": 130.0, "for": 90.0}], 290.0)
-        self.assertEqual([e[1] for e in ev], ["[00:02:10] (Recording paused)", "[00:02:10] (Recording resumed)"])
+        self.assertEqual([e[1] for e in ev], ["[00:02:10.000] (Recording paused)", "[00:02:10.000] (Recording resumed)"])
         ev = segments.pause_events([{"at": 289.8, "for": 30.0}], 290.0)  # paused until the end: no resume
-        self.assertEqual([e[1] for e in ev], ["[00:04:49] (Recording paused)"])
+        self.assertEqual([e[1] for e in ev], ["[00:04:49.800] (Recording paused)"])
 
 
 class StopMeta(unittest.TestCase):

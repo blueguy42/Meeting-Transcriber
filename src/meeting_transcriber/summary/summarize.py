@@ -113,7 +113,7 @@ def documents_count(meeting: Meeting, cfg: Settings) -> int:
     return len(usable_documents(meeting, cfg))
 
 
-_TS = re.compile(r"^\[(\d+):(\d{2}):(\d{2})\]")
+_TS = re.compile(r"^\[(\d+):(\d{2}):(\d{2})(?:\.\d+)?\]")
 
 
 def with_document_markers(transcript: str, docs: list[dict]) -> str:
