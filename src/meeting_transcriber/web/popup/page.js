@@ -23,11 +23,14 @@
     if (s.fresh || s.kind !== "menu") subOpen = 0;
     spec = { ...s, fresh: false };
     hov = null;
+    const listBox = wrap.querySelector(".lst"), keepList = listBox ? listBox.scrollTop : 0;
     const scroll = wrap.querySelector(".rows"), tabWas = wrap.querySelector(".card.docs"), keep = scroll && !(s.kind === "docs" && tabWas && tabWas.dataset.tab !== s.tab) ? scroll.scrollTop : 0;
     wrap.innerHTML = s.kind === "tip" ? renderTip(s) : s.kind === "toast" ? renderToast(s) : s.kind === "ctl" ? renderCtl(s) : s.kind === "menu" ? renderMenu(s) : s.kind === "docs" ? renderDocs(s) : renderStatus(s);
     if (s.kind === "menu") alignSubs();
     const again = wrap.querySelector(".rows");
     if (again && keep) again.scrollTop = keep;  // the list is redrawn every second while files are being read: stay where you were
+    const lstWas = keepList && wrap.querySelector(".lst");
+    if (lstWas) lstWas.scrollTop = keepList;  // and so is the list of samples
     const added = s.kind === "docs" && s.reveal && [...wrap.querySelectorAll(".dr")].find((r) => r.dataset.id === s.reveal);
     if (added) added.scrollIntoView({ block: "nearest" });  // what you just added is in view
     report();
@@ -79,11 +82,13 @@
         const m = new DOMMatrix(getComputedStyle(el.closest(".ctl")).transform);  // take the slide's offset back out
         r = { x: r.x - m.m41, y: r.y - m.m42, width: r.width, height: r.height, top: r.top - m.m42, bottom: r.bottom - m.m42 };
       }
-      const box = el.closest(".rows");
-      if (box) {  // a row scrolled out of the list can not be hovered or clicked
+      let hidden = false;
+      for (const box of [el.closest(".rows"), el.closest(".lst")]) {  // a row scrolled out of a list can not be hovered or clicked
+        if (!box) continue;
         const b = box.getBoundingClientRect();
-        if (r.bottom < b.top + 2 || r.top > b.bottom - 2) return;
+        if (r.bottom < b.top + 2 || r.top > b.bottom - 2) hidden = true;
       }
+      if (hidden) return;
       rows.push({ i, x: r.x, y: r.y, w: r.width, h: r.height, tip: el.dataset.tip || "", sub: el.dataset.sub || "", tab: el.classList.contains("th") });
     });
     rows.sort((a, b) => a.w * a.h - b.w * b.h);  // a tab's icon buttons sit inside its row: the smaller one wins when the pointer is on both
@@ -106,6 +111,7 @@
     if (!row || !spec) return;
     if (spec.kind === "status" && row.dataset.tab) { toggleTab(Number(row.dataset.tab)); return; }
     if (spec.kind === "status" && row.dataset.spt) { toggleSpeakers(Number(row.dataset.spt)); return; }
+    if (spec.kind === "status" && row.dataset.local) { window.__local(row, e); return; }
     if (spec.kind === "ctl") {
       const clip = wrap.querySelector(".ctlclip");  // the buttons only respond once the bar has fully slid out (and not while it slides back)
       if (row.dataset.act && clip && clip.classList.contains("ready") && !clip.classList.contains("out")) post({ op: "ctl_" + row.dataset.act });
@@ -114,7 +120,7 @@
     if (spec.kind === "docs") { if (row.dataset.act) post({ op: row.dataset.act, id: row.dataset.id || null }); return; }
     if (row.dataset.sub) { setSub(Number(row.dataset.sub)); return; }
     if (spec.kind === "menu" && row.dataset.id) post({ op: "menu_click", id: row.dataset.id });
-    else if (row.dataset.act) post({ op: "status_" + row.dataset.act, id: row.dataset.job ? Number(row.dataset.job) : null, arg: row.dataset.arg || null });
+    else if (row.dataset.act) post({ op: "status_" + row.dataset.act, id: row.dataset.job ? Number(row.dataset.job) : null, arg: (window.__argFor ? window.__argFor(row, e) : row.dataset.arg) || null });
   });
   wrap.addEventListener("keydown", (e) => {
     if ((e.key === "Enter" || e.key === " ") && (e.target.classList.contains("row") || e.target.classList.contains("th") || e.target.classList.contains("sp"))) { e.preventDefault(); e.target.click(); }

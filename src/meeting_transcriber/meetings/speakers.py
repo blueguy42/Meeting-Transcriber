@@ -16,8 +16,11 @@ from . import numbering, speaker_store as store
 from .meeting import Meeting
 
 LINE = re.compile(r"^\[(\d+):(\d\d):(\d\d)\] ([^:\n]+): (.*)$")
-SAMPLE_SECONDS = 6.0  # how much of a voice one sample plays
-SAMPLES = 3  # how many samples a speaker offers
+SAMPLE_MAX = 12.0  # the most a sample plays (the line is over, or somebody else starts, sooner)
+SAMPLE_MIN = 2.0  # the least: a very short line is still long enough to hear
+CLEAR_GAP = 3.0  # a line is "clear" when nobody else starts talking within this many seconds of its start
+CHARS_PER_SECOND = 15.0  # about how fast people speak, to tell how long a line lasts (the transcript only has where lines start)
+SHORT_LINE = 12  # fewer characters than this ("Yes.") is no help in knowing a voice
 MAX_NAME = 40
 
 
@@ -229,26 +232,23 @@ def _lines_of(meeting: Meeting, cfg: Settings, raw: str) -> tuple[list[tuple[flo
     return spoken, [label == raw if label else speaker == who for (_t, speaker, _x), label in zip(spoken, line_labels(meeting, cfg))]
 
 
-def samples(meeting: Meeting, cfg: Settings, raw: str, limit: int = SAMPLES) -> list[dict]:
-    """A few places to hear a speaker: the longer lines, where nobody else starts talking within the sample.
-    [{"start", "end", "text", "at"}], times in recording seconds (the system audio track starts a little later: see track_time)."""
+def samples(meeting: Meeting, cfg: Settings, raw: str) -> list[dict]:
+    """Every line this speaker says, as a stretch to listen to, the clearest first: lines with nobody else starting soon, and enough words to
+    know a voice by, before the others. [{"start", "end", "text", "at", "clear"}], times in recording seconds (the system audio track
+    starts a little later: see track_time). A sample lasts as long as its line (guessed from its words) but not past where somebody else starts."""
     spoken, mine = _lines_of(meeting, cfg, raw)
     found = []
     for i, (t, _speaker, text) in enumerate(spoken):
         if not mine[i]:
             continue
         nxt = next((spoken[j][0] for j in range(i + 1, len(spoken)) if not mine[j]), None)
-        room = SAMPLE_SECONDS if nxt is None else min(SAMPLE_SECONDS, nxt - t)
-        found.append((len(text) if room >= 2.0 else 0, t, min(room, SAMPLE_SECONDS), text))
-    found.sort(key=lambda x: (-x[0], x[1]))
-    out = []
-    for score, t, length, text in found[:limit]:
-        if score == 0 and out:
-            break
+        room = SAMPLE_MAX if nxt is None else max(0.0, nxt - t)
         text = text.strip()
-        out.append({"start": t, "end": t + max(length, 1.0), "text": text if len(text) <= 90 else text[:87].rstrip() + "…",
-                    "at": f"{int(t) // 60:02d}:{int(t) % 60:02d}"})
-    return out
+        length = max(SAMPLE_MIN, min(room, SAMPLE_MAX, len(text) / CHARS_PER_SECOND + 1.0))
+        found.append({"start": t, "end": t + length, "text": text if len(text) <= 400 else text[:397].rstrip() + "…",
+                      "at": f"{int(t) // 60:02d}:{int(t) % 60:02d}", "clear": room >= CLEAR_GAP})
+    found.sort(key=lambda x: (len(x["text"]) < SHORT_LINE, not x["clear"], -len(x["text"]), x["start"]))
+    return found
 
 
 def track_time(meeting: Meeting, seconds: float) -> float:

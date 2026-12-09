@@ -183,10 +183,10 @@ class Ghost:
 class Surface:
     """One transparent panel with a web page in it."""
 
-    def __init__(self, page: str, on_message, level: int = STATUS_LEVEL, ignore_mouse: bool = False, shadow: bool = True, on_pointer=None, capturable: bool = False, can_key: bool = False, on_hand=None):
+    def __init__(self, page: str, on_message, level: int = STATUS_LEVEL, ignore_mouse: bool = False, shadow: bool = True, on_pointer=None, capturable: bool = False, can_key: bool = False, on_hand=None, key_if_asked: bool = False):
         self.on_message = on_message
         rect = NSMakeRect(0, 0, 64, 64)
-        self.panel = (_KeyPanel if can_key else _OverlayPanel).alloc().initWithContentRect_styleMask_backing_defer_(rect, NONACTIVATING_PANEL, 2, False)
+        self.panel = (_KeyPanel if can_key or key_if_asked else _OverlayPanel).alloc().initWithContentRect_styleMask_backing_defer_(rect, NONACTIVATING_PANEL, 2, False)
         p = self.panel
         p.setReleasedWhenClosed_(False)
         p.setFloatingPanel_(True)

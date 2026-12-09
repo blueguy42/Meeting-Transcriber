@@ -94,7 +94,7 @@ class Bar:
         on_message = lambda m: self.popups[kind].on_message(m)  # noqa: E731
         if interactive:
             return Surface(page, on_message, level=STATUS_LEVEL + level_above_bar, shadow=False,
-                           on_pointer=lambda: self.pointer_moved(), on_hand=lambda: self._hand, capturable=cap)
+                           on_pointer=lambda: self.pointer_moved(), on_hand=lambda: self._hand, capturable=cap, key_if_asked=(kind == "status"))
         return Surface(page, on_message, level=STATUS_LEVEL + level_above_bar, ignore_mouse=True, shadow=False, capturable=cap)
 
     def _build_surfaces(self) -> None:

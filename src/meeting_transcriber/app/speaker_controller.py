@@ -1,23 +1,50 @@
-"""The speakers of a finished meeting, in the processing panel: what the rows show, hearing a sample, giving a name."""
+"""The speakers of a finished meeting, in the processing panel: what the rows show, hearing their samples, giving a name."""
 
 import logging
+import threading
+from dataclasses import dataclass
+
+from PyObjCTools import AppHelper
 
 from ..desktop.macos import alert, ask_name, bring_to_front
+from ..bar.surfaces import js_literal
 from ..desktop.player import SamplePlayer
-from ..meetings import speakers
+from ..meetings import speakers, waveform
 from ..meetings.meeting import Meeting
 from ..settings import config as settings_config
 
 log = logging.getLogger(__name__)
+
+EXTRA = 3.0  # seconds one press of "earlier" or "later" adds around a sample
+EXTRA_MAX = 3  # presses each way
+BARS = 31  # bars drawn for the sound of a sample
+LIST_TEXT = 90  # characters of a line shown in the list of samples
+ACTS = ("open", "play", "prev", "next", "pick", "map", "seek", "order", "more", "through", "list", "rename", "resummarize", "namespeakers")  # buttons of the Speakers rows
+
+
+@dataclass
+class View:
+    """What one speaker's open block shows (kept while the panel stays open)."""
+
+    cur: float | None = None  # the sample you are on, by where it starts (None: the first)
+    order: str = "clear"  # "clear" (clearest first) | "time"
+    before: int = 0  # presses of "earlier"
+    after: int = 0
+    through: bool = False  # play the next sample when one ends
+    list_open: bool = False
 
 
 class SpeakerController:
     def __init__(self, app):
         self.app = app
         self.player = SamplePlayer()
-        self.playing: tuple[str, str] | None = None  # (meeting folder, label) of the sample that is playing
-        self.sample_at: dict[tuple[str, str], int] = {}  # which sample each speaker offers next
-        self.sample_shown: set[tuple[str, str]] = set()  # speakers whose sample line stays on show (a named speaker shows it only once you have asked to hear it)
+        self.playing: tuple[str, str] | None = None  # (meeting folder, label) of the sample that is playing (or paused)
+        self.paused = False
+        self.views: dict[tuple[str, str], View] = {}
+        self.open: dict[str, str] = {}  # meeting folder -> the speaker whose samples are open (one at a time)
+        self.env: dict[str, object] = {}  # meeting folder -> how loud its recording is (see meetings/waveform.py), None if it cannot be read
+        self._loading: set[str] = set()
+        self._peaks: dict[tuple, list[float]] = {}
         self._cache: dict[str, tuple[tuple, dict]] = {}  # meeting folder -> (what the files looked like, the rows)
 
     # ---- what the panel shows
@@ -33,60 +60,197 @@ class SpeakerController:
         hit = self._cache.get(job["folder"])
         if hit is None or hit[0] != stamp:
             rows = speakers.rows(meeting, cfg)
-            hit = self._cache[job["folder"]] = (stamp, {"rows": rows, "stale": speakers.summary_stale(meeting), "checked": speakers.checked(meeting)})
-        rows = [{**r, "sample": self.sample_at.get((job["folder"], r["label"]), 0), "playing": self.playing == (job["folder"], r["label"]),
-                 "showSample": (job["folder"], r["label"]) in self.sample_shown} for r in hit[1]["rows"]]
+            total = max([t for t, _s, _x in speakers.lines(meeting)] or [0.0]) + 5.0
+            hit = self._cache[job["folder"]] = (stamp, {"rows": rows, "total": total, "stale": speakers.summary_stale(meeting), "checked": speakers.checked(meeting)})
+        can_play = speakers.audio_file(meeting) is not None
+        rows = []
+        for r in hit[1]["rows"]:
+            key = (job["folder"], r["label"])
+            row = {k: v for k, v in r.items() if k != "samples"}
+            row.update(count=len(r["samples"]), playing=self.playing == key, paused=self.playing == key and self.paused)
+            if self.open.get(job["folder"]) == r["label"] and r["samples"]:
+                row["open"] = self._open_block(meeting, key, r["samples"], hit[1]["total"], can_play)
+            rows.append(row)
         return {"speakers": rows, "speakersStale": hit[1]["stale"], "speakersChecked": hit[1]["checked"],
-                "canPlay": speakers.audio_file(meeting) is not None, "canName": bool(self.app.cfg.name_speakers and self.app.cfg.diarize and settings_config.find_claude(self.app.cfg))}
+                "canPlay": can_play, "canName": bool(self.app.cfg.name_speakers and self.app.cfg.diarize and settings_config.find_claude(self.app.cfg))}
+
+    def _view(self, key) -> View:
+        return self.views.setdefault(key, View())
+
+    @staticmethod
+    def _ordered(view: View, found: list[dict]) -> list[dict]:
+        return sorted(found, key=lambda s: s["start"]) if view.order == "time" else found
+
+    @staticmethod
+    def _pos(view: View, ordered: list[dict]) -> int:
+        return next((i for i, s in enumerate(ordered) if s["start"] == view.cur), 0)
+
+    @staticmethod
+    def _stretch(view: View, sample: dict) -> tuple[float, float]:
+        """The part of the recording a sample plays, with what "earlier" and "later" added (recording seconds)."""
+        return max(0.0, sample["start"] - EXTRA * view.before), sample["end"] + EXTRA * view.after
+
+    def _open_block(self, meeting: Meeting, key, found: list[dict], total: float, can_play: bool) -> dict:
+        view = self._view(key)
+        ordered = self._ordered(view, found)
+        pos = self._pos(view, ordered)
+        lo, hi = self._stretch(view, ordered[pos])
+        folder = key[0]
+        peaks = None
+        if can_play:
+            if folder in self.env and self.env[folder] is not None:
+                start = speakers.track_time(meeting, lo)
+                peaks = self._peaks.setdefault((folder, round(lo, 2), round(hi, 2)), waveform.peaks(self.env[folder], start, start + (hi - lo), BARS))
+            elif folder not in self.env:
+                self._load_sound(meeting)
+        cur = ordered[pos]
+        return {
+            "order": view.order, "pos": pos, "count": len(ordered), "total": total, "before": view.before, "after": view.after,
+            "lead": round(cur["start"] - lo, 2), "tail": round(hi - cur["end"], 2), "through": view.through, "listOpen": view.list_open, "secs": round(hi - lo, 2),
+            "now": {"text": cur["text"], "at": cur["at"], "clear": cur["clear"], "len": round(cur["end"] - cur["start"], 1)},
+            "samples": [{"start": s["start"], "at": s["at"], "clear": s["clear"],
+                         "text": s["text"] if len(s["text"]) <= LIST_TEXT else s["text"][:LIST_TEXT - 1].rstrip() + "…"} for s in ordered],
+            "peaks": peaks, "at": round(self.player.elapsed, 2) if self.paused and self.playing == key else None,
+        }
+
+    def _load_sound(self, meeting: Meeting) -> None:
+        """Read the recording's loudness in the background, once; the panel redraws with the waveform when it is there."""
+        folder = str(meeting.folder)
+        if folder in self._loading:
+            return
+        self._loading.add(folder)
+
+        def work():
+            env = waveform.envelope(meeting)
+            AppHelper.callAfter(self._sound_ready, folder, env)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _sound_ready(self, folder: str, env) -> None:
+        self._loading.discard(folder)
+        self.env[folder] = env
+        self.refresh()
 
     # ---- what the buttons do
-    def act(self, act: str, job: dict, label: str | None) -> None:
-        meeting = Meeting(job["folder"])
-        if act == "play" and label:
-            self.play(meeting, job["folder"], label)
-        elif act == "nextsample" and label:
-            key = (job["folder"], label)
-            self.sample_at[key] = self.sample_at.get(key, 0) + 1
-            self.sample_shown.add(key)  # (the line is what you are choosing between: it must not disappear when the sample stops)
-            if self.playing is not None:  # a sample is playing: moving on stops it (its end refreshes the panel)
-                self.player.stop()
-            else:
-                self.refresh()
-        elif act == "rename" and label:
-            self.rename(meeting, label)
-        elif act == "resummarize":
+    def act(self, act: str, job: dict, arg: str | None) -> None:
+        meeting, folder = Meeting(job["folder"]), job["folder"]
+        label, _, value = (arg or "").partition("\t")
+        if act == "resummarize":
             self.app.jobs.dismiss(job["id"])
             self.app.processing.run_pipeline(meeting, summarize_only=True)
-        elif act == "namespeakers":
+            return
+        if act == "namespeakers":
             self.app.jobs.dismiss(job["id"])
             self.app.processing.run_pipeline(meeting, name_only=True)
+            return
+        if not label:
+            return
+        if act == "rename":
+            self.rename(meeting, label)
+            return
+        key = (folder, label)
+        found = speakers.samples(meeting, self.app.cfg, label)
+        if not found:
+            return
+        view = self._view(key)
+        ordered = self._ordered(view, found)
+        pos = self._pos(view, ordered)
+        if act == "open":
+            self._toggle_open(folder, label)
+        elif act == "play":
+            self.open[folder] = label  # hearing a person opens them (and closes whoever was open)
+            self._toggle_play(meeting, key, view, ordered[pos])
+        elif act in ("prev", "next"):
+            self._go(meeting, key, view, ordered, min(max(pos + (1 if act == "next" else -1), 0), len(ordered) - 1))
+        elif act in ("pick", "map"):
+            self._go(meeting, key, view, ordered, int(value), play=True)
+        elif act == "seek":
+            self._seek(meeting, key, view, ordered[pos], float(value))
+        elif act == "order":
+            view.cur = ordered[pos]["start"]  # you stay on the sample you are on
+            view.order = value if value in ("clear", "time") else ("time" if view.order == "clear" else "clear")
+        elif act == "more":
+            self._more(meeting, key, view, ordered[pos], value)
+        elif act == "through":
+            view.through = not view.through
+        elif act == "list":
+            view.list_open = not view.list_open
+        self.refresh()
 
     def refresh(self) -> None:
         bar = self.app.bar
         if bar is not None and bar.status.wanted:
             bar.status.render_tabs()
 
-    def play(self, meeting: Meeting, folder: str, label: str) -> None:
-        key = (folder, label)
-        self.sample_shown.add(key)
-        if self.playing == key:  # pressed again while it plays: stop
-            self.player.stop()
+    def _toggle_open(self, folder: str, label: str) -> None:
+        if self.open.get(folder) == label:
+            del self.open[folder]
+        else:
+            self.open[folder] = label
+        if self.playing is not None and self.playing[0] == folder and self.playing[1] != self.open.get(folder):
+            self.player.stop()  # closing a person, or opening another, stops the sound
+
+    def _toggle_play(self, meeting: Meeting, key, view: View, sample: dict) -> None:
+        if self.playing == key and self.player.playing:
+            self.player.resume() if self.paused else self.player.pause()
+            self.paused = self.player.paused
             return
-        cfg = self.app.cfg
-        found = speakers.samples(meeting, cfg, label)
+        self._play(meeting, key, view, sample)
+
+    def _play(self, meeting: Meeting, key, view: View, sample: dict) -> bool:
         path = speakers.audio_file(meeting)
-        if not found or path is None:
-            return
-        sample = found[self.sample_at.get(key, 0) % len(found)]
+        if path is None:
+            return False
+        view.cur = sample["start"]
+        lo, hi = self._stretch(view, sample)
 
         def ended():
+            finished = self.player.finished
             if self.playing == key:
-                self.playing = None
+                self.playing, self.paused = None, False
+            if finished and view.through:
+                self._play_next(meeting, key, view)
             self.refresh()
 
-        if self.player.play(path, speakers.track_time(meeting, sample["start"]), sample["end"] - sample["start"], ended):
-            self.playing = key
-            self.refresh()
+        if self.player.play(path, speakers.track_time(meeting, lo), hi - lo, ended, lambda e, secs=hi - lo: self._tick(e, secs, key[1])):
+            self.playing, self.paused = key, False
+            return True
+        return False
+
+    def _play_next(self, meeting: Meeting, key, view: View) -> None:
+        ordered = self._ordered(view, speakers.samples(meeting, self.app.cfg, key[1]))
+        pos = self._pos(view, ordered)
+        if pos + 1 < len(ordered):
+            self._play(meeting, key, view, ordered[pos + 1])
+
+    def _go(self, meeting: Meeting, key, view: View, ordered: list[dict], pos: int, play: bool = False) -> None:
+        """Move to another sample; if one is playing (or you picked it) it plays at once."""
+        if not 0 <= pos < len(ordered):
+            return
+        view.cur, view.before, view.after = ordered[pos]["start"], 0, 0
+        if play or (self.playing == key and self.player.playing):
+            self._play(meeting, key, view, ordered[pos])
+
+    def _more(self, meeting: Meeting, key, view: View, sample: dict, which: str) -> None:
+        if which == "before":
+            view.before = min(view.before + 1, EXTRA_MAX)
+        elif which == "after":
+            view.after = min(view.after + 1, EXTRA_MAX)
+        else:
+            view.before = view.after = 0
+        if self.playing == key and self.player.playing:
+            self._play(meeting, key, view, sample)
+
+    def _seek(self, meeting: Meeting, key, view: View, sample: dict, fraction: float) -> None:
+        lo, hi = self._stretch(view, sample)
+        if not (self.playing == key and self.player.playing) and not self._play(meeting, key, view, sample):
+            return
+        self.player.seek(min(max(fraction, 0.0), 1.0) * (hi - lo))
+
+    def _tick(self, elapsed: float, secs: float, label: str) -> None:
+        bar = self.app.bar
+        if bar is not None and bar.status.wanted:
+            bar.status.surface.eval(f"window.__prog && window.__prog({elapsed:.2f},{secs:.2f},{js_literal(label)})")
 
     def rename(self, meeting: Meeting, label: str) -> None:
         """Ask for a name; an empty one takes the name away again."""

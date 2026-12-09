@@ -30,6 +30,12 @@ class StatusPopup(Popup):
         self.surface.panel.setIgnoresMouseEvents_(True)  # until the pointer is over the card (see pointer)
         self.render_tabs()
 
+    def take_keys(self) -> None:
+        """Give the panel the keyboard without making the app active (so the arrows, Space, Return and Esc reach the page)."""
+        panel = self.surface.panel
+        if panel.isVisible() and not panel.isKeyWindow():
+            panel.makeKeyWindow()
+
     def toggle(self) -> None:
         self.close() if self.wanted else self.open()
 
@@ -103,7 +109,10 @@ class StatusPopup(Popup):
             self.close()
             self.bar.host.overlay_status_action("close", None)
         elif op in ("status_summary", "status_folder", "status_record", "status_pause", "status_resume", "status_cancel", "status_again", "status_dismiss",
-                    "status_play", "status_nextsample", "status_rename", "status_resummarize", "status_namespeakers"):
+                    "status_play", "status_open", "status_prev", "status_next", "status_pick", "status_map", "status_seek", "status_order", "status_more",
+                    "status_through", "status_list", "status_rename", "status_resummarize", "status_namespeakers"):
+            if op in ("status_open", "status_play"):
+                self.take_keys()  # (opening a person: the arrow keys and Space are theirs from now on)
             self.bar.host.overlay_status_action(op[len("status_"):], msg.get("id"), msg.get("arg"))
         else:
             super().on_message(msg)

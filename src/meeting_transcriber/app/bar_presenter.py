@@ -11,6 +11,7 @@ from ..desktop.hotkeys import fmt_hotkey
 from ..meetings import documents, notes
 from ..recording.device_toast import TOAST_S, DeviceToasts
 from ..settings import config
+from .speaker_controller import ACTS as SPEAKER_ACTS
 
 log = logging.getLogger(__name__)
 
@@ -248,7 +249,7 @@ class BarPresenter:
             self.app.processing.process_again(job)
         elif act == "dismiss" and job:
             self.jobs.dismiss(job_id)
-        elif act in ("play", "nextsample", "rename", "resummarize", "namespeakers") and job and job["state"] == "done":
+        elif act in SPEAKER_ACTS and job and job["state"] == "done":
             self.app.speakers.act(act, job, arg)
         elif act == "record" and not self.rec.recording:
             self.app.recording.toggle()

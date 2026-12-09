@@ -329,10 +329,16 @@ class Popups(unittest.TestCase):
         pump(0.25)
         return out[0] if out else None
 
-    def finished_meeting(self, **extra):
-        samples = [{"start": 80.0, "end": 85.0, "text": "Can I add something on the vendor side?", "at": "01:20"}, {"start": 99.0, "end": 104.0, "text": "And one more thing.", "at": "01:39"}]
-        rows = [{"label": "Others 1", "name": "Budi", "by": "claude", "evidence": "Budi here", "at": "00:06", "lines": 2, "samples": samples, "sample": 0, "playing": False},
-                {"label": "Others 2", "name": None, "by": None, "evidence": None, "lines": 1, "samples": samples, "sample": 0, "playing": False}]
+    def open_block(self, **extra):
+        samples = [{"start": 80.0 + 19 * k, "at": f"01:{20 + 19 * k - (60 if 20 + 19 * k >= 60 else 0):02d}", "clear": k != 1, "text": f"Sample line number {k}"} for k in range(3)]
+        return {"order": "clear", "pos": 0, "count": 3, "total": 200.0, "before": 0, "after": 0, "lead": 0.0, "tail": 0.0, "through": False, "listOpen": False, "secs": 6.0,
+                "now": {"text": "Can I add something on the vendor side?", "at": "01:20", "clear": True, "len": 6.0}, "samples": samples, "peaks": [0.2 + 0.02 * k for k in range(31)], "at": None, **extra}
+
+    def finished_meeting(self, open_block=None, **extra):
+        rows = [{"label": "Others 1", "name": "Budi", "by": "claude", "evidence": "Budi here", "at": "00:06", "lines": 2, "count": 3, "playing": False, "paused": False},
+                {"label": "Others 2", "name": None, "by": None, "evidence": None, "lines": 1, "count": 3, "playing": False, "paused": False}]
+        if open_block is not None:
+            rows[1]["open"] = open_block
         job = {"id": 1, "name": "Weekly sync", "state": "done", "stage": "done", "progress": 1.0, "when": "", "finished": 0, "mode": "full", "out": "/x", "folder": "/x",
                "error": "", "steps": [], "speakers": rows, "speakersStale": False, "speakersChecked": True, "canPlay": True, "canName": True, **extra}
         self.host.status_jobs = [job]
@@ -341,18 +347,85 @@ class Popups(unittest.TestCase):
 
     def test_a_finished_meeting_lists_its_speakers_and_the_buttons_reach_the_app(self):
         self.finished_meeting()
-        self.assertEqual(self.evaluate("document.querySelector('.sph .r').textContent"), "2 others · 1 named")
+        self.assertEqual(self.evaluate("document.querySelector('.sph .r').textContent"), "1/2 named")
         self.assertFalse(self.evaluate("!!document.querySelector('.srow')"))  # collapsed to begin with
         self.evaluate("document.querySelector('.sph').click()")
         text = self.evaluate("document.querySelector('.spw').innerText")
         self.assertIn("Budi", text)
         self.assertIn("Who is this?", text)
-        self.assertIn("Can I add something on the vendor side?", text)  # a line to recognise the unnamed one by
-        self.assertIn("sample 1 of 2", text)
-        for selector, act in ((".nm.ask", "rename"), (".sp.pl", "play"), (".nx", "nextsample")):
+        for selector, act in ((".nm.ask", "rename"), (".sp.pl", "play"), (".sp.cv", "open")):
             self.evaluate(f"document.querySelector('{selector}').click()")
-        self.assertEqual([c[1] for c in self.host.calls if c[0] == "status"], ["rename", "play", "nextsample"])
-        self.assertEqual(self.host.status_args[0], "Others 2")
+        self.assertEqual([c[1] for c in self.host.calls if c[0] == "status"], ["rename", "play", "open"])
+        self.assertEqual(self.host.status_args[:3], ["Others 2", "Others 1", "Others 1"])
+
+    def test_clicking_anywhere_on_a_row_opens_the_person_but_the_name_still_renames(self):
+        self.finished_meeting()
+        self.evaluate("document.querySelector('.sph').click()")
+        self.evaluate("document.querySelectorAll('.srow')[1].querySelector('.sl').click()")
+        self.assertEqual(self.host.calls[-1][1], "open")
+        self.assertEqual(self.host.status_args[-1], "Others 2")
+        self.evaluate("document.querySelectorAll('.srow')[1].querySelector('.nm').click()")
+        self.assertEqual(self.host.calls[-1][1], "rename")
+
+    def test_an_open_person_shows_the_sample_with_its_player_and_where_it_is_in_the_meeting(self):
+        self.finished_meeting(self.open_block())
+        self.evaluate("document.querySelector('.sph').click()")
+        text = self.evaluate("document.querySelector('.lis').innerText")
+        for part in ("Sample 1 of 3", "Clearest first", "Can I add something on the vendor side?", "01:20 · 6 s · only this voice", "0:06", "3 s earlier", "3 s later", "Where in the meeting · 3 samples", "All samples (3)", "Name this voice"):
+            self.assertIn(part, text)
+        self.assertEqual(self.evaluate("document.querySelectorAll('.lis .wv i').length"), 31)
+        self.assertEqual(self.evaluate("document.querySelectorAll('.lis .map i').length"), 3)
+        self.assertEqual(self.evaluate("document.querySelectorAll('.lis .map i.o').length"), 1)  # the amber one: someone else talks too
+        self.assertEqual(self.evaluate("document.querySelectorAll('.lst').length"), 0)  # the list of all samples is folded away
+        self.assertTrue(self.evaluate("document.querySelector('.lis .nav .ib2').classList.contains('off')"))  # nothing before the first sample
+
+    def test_the_player_buttons_reach_the_app_with_the_person_and_a_value(self):
+        self.finished_meeting(self.open_block(listOpen=True))
+        self.evaluate("document.querySelector('.sph').click()")
+        for selector in ('.lis .nav .ib2:last-of-type', '.lis .pb', '.lis .cp', '.lis .lh', '.lis .rl:nth-child(2)', '.lis .b'):
+            self.evaluate(f"document.querySelector('{selector}').click()")
+        sent = [(c[1]) for c in self.host.calls if c[0] == "status"]
+        self.assertEqual(sent, ["next", "play", "more", "list", "pick", "rename"])
+        self.assertEqual(self.host.status_args[-2], "Others 2\t1")  # the second sample of the list
+        self.assertEqual(self.host.status_args[2], "Others 2\tbefore")
+
+    def test_the_order_menu_opens_in_the_page_and_chooses_the_order(self):
+        self.finished_meeting(self.open_block())
+        self.evaluate("document.querySelector('.sph').click()")
+        self.evaluate("document.querySelector('.lis .srt').click()")
+        self.assertIn("In time order", self.evaluate("document.querySelector('.lis .menu').innerText"))
+        self.evaluate("document.querySelector('.lis .mi[data-v=time]').click()")
+        self.assertEqual(self.host.calls[-1][1], "order")
+        self.assertEqual(self.host.status_args[-1], "Others 2\ttime")
+        self.assertFalse(self.evaluate("!!document.querySelector('.lis .menu')"))
+
+    def test_progress_moves_the_waveform_and_the_time_without_drawing_the_panel_again(self):
+        self.finished_meeting(self.open_block(), canPlay=True)
+        self.evaluate("document.querySelector('.sph').click()")
+        self.evaluate("window.__prog(3, 6, 'Others 2')")
+        self.assertEqual(self.evaluate("document.querySelector('.lis .tm').textContent"), "0:03 / 0:06")
+        played = self.evaluate("document.querySelectorAll('.lis .wv i.p').length")
+        self.assertTrue(14 <= played <= 17)
+
+    def test_a_deleted_recording_dims_the_player_and_a_single_sample_has_no_navigation(self):
+        self.finished_meeting(self.open_block(count=1, samples=self.open_block()["samples"][:1]), canPlay=False)
+        self.evaluate("document.querySelector('.sph').click()")
+        self.assertTrue(self.evaluate("document.querySelector('.lis .pb').classList.contains('off')"))
+        self.assertFalse(self.evaluate("!!document.querySelector('.lis .map')"))
+        self.assertFalse(self.evaluate("!!document.querySelector('.lis .lh')"))
+        self.assertFalse(self.evaluate("!!document.querySelector('.lis .chips')"))
+
+    def test_a_stale_summary_offers_to_be_updated_and_a_deleted_recording_dims_the_play_button(self):
+        self.finished_meeting(speakersStale=True, canPlay=False)
+        self.evaluate("document.querySelector('.sph').click()")
+        self.assertIn("Update summary", self.evaluate("document.querySelector('.spw').innerText"))
+        self.assertTrue(self.evaluate("document.querySelector('.sp.pl').classList.contains('off')"))
+        self.evaluate("document.querySelector('[data-act=resummarize]').click()")
+        self.assertEqual(self.host.calls[-1][1], "resummarize")
+
+    def test_a_meeting_without_other_speakers_shows_no_speakers_section(self):
+        self.finished_meeting(speakers=[])
+        self.assertFalse(self.evaluate("!!document.querySelector('.spw')"))
 
     def open_menu_with_two_submenus(self):
         self.host.menu_items = [
@@ -396,29 +469,6 @@ class Popups(unittest.TestCase):
         self.assertEqual(self.menu_js("document.querySelectorAll('.sub[data-subid=\"2\"] .k').length"), 0)  # no ticks in the other one
         self.menu_js("document.querySelector('.row[data-id=\"speakers\"]').click()")
         self.assertIn(("menu", "speakers"), self.host.calls)
-
-    def test_a_named_speakers_sample_line_is_shown_only_while_it_matters(self):
-        self.finished_meeting()
-        self.evaluate("document.querySelector('.sph').click()")
-        text = lambda: self.evaluate("Array.from(document.querySelectorAll('.srow')).map(r => (r.nextElementSibling && r.nextElementSibling.classList.contains('smp')) ? 1 : 0).join('')")
-        self.assertEqual(text(), "01")  # Budi (named) has no sample line, the unnamed Others 2 has
-        job = self.host.status_jobs[0]
-        job["speakers"][0]["showSample"] = True  # (the app says so once Next sample was pressed on the named speaker)
-        self.bar.status.render_tabs()
-        pump(0.3)
-        self.assertEqual(text(), "11")
-
-    def test_a_stale_summary_offers_to_be_updated_and_a_deleted_recording_dims_the_play_button(self):
-        self.finished_meeting(speakersStale=True, canPlay=False)
-        self.evaluate("document.querySelector('.sph').click()")
-        self.assertIn("Update summary", self.evaluate("document.querySelector('.spw').innerText"))
-        self.assertTrue(self.evaluate("document.querySelector('.sp.pl').classList.contains('off')"))
-        self.evaluate("document.querySelector('[data-act=resummarize]').click()")
-        self.assertEqual(self.host.calls[-1][1], "resummarize")
-
-    def test_a_meeting_without_other_speakers_shows_no_speakers_section(self):
-        self.finished_meeting(speakers=[])
-        self.assertFalse(self.evaluate("!!document.querySelector('.spw')"))
 
     def open_list(self, **kwargs):
         note = Path(tempfile.mkdtemp()) / "Agenda.txt"

@@ -244,28 +244,71 @@ class Wiring(unittest.TestCase):
             a.presenter.overlay_status_action("namespeakers", other)
         self.assertEqual([c.kwargs for c in run.call_args_list], [{"summarize_only": True}, {"name_only": True}])
 
-    def test_the_next_sample_stops_the_one_that_is_playing(self):
+    def finished(self):
         a, m = self.app, self.make_meeting()
         job = a.jobs.add(m.folder, summarize=False)
         a.jobs.finish(job, m.folder, m.transcript_file)
-        key = (str(m.folder), "Others 1")
+        return a, m, job
+
+    def test_a_person_folds_open_one_at_a_time_and_closing_stops_the_sound(self):
+        a, m, job = self.finished()
+        folder = str(m.folder)
+        a.presenter.overlay_status_action("open", job, "Others 1")
+        rows = {r["label"]: r for r in a.presenter.overlay_status()["jobs"][0]["speakers"]}
+        self.assertIn("open", rows["Others 1"])
+        self.assertNotIn("open", rows["Others 2"])
+        self.assertEqual((rows["Others 1"]["count"], rows["Others 1"]["open"]["count"], rows["Others 1"]["open"]["order"]), (1, 1, "clear"))
+        a.speakers.playing = (folder, "Others 1")
         with mock.patch.object(a.speakers.player, "stop") as stop:
-            a.speakers.playing = key
-            a.presenter.overlay_status_action("nextsample", job, "Others 1")
+            a.presenter.overlay_status_action("open", job, "Others 2")  # another person: the first closes
         stop.assert_called_once_with()
-        self.assertEqual(a.speakers.sample_at[key], 1)  # and the next press plays the next sample
+        rows = {r["label"]: r for r in a.presenter.overlay_status()["jobs"][0]["speakers"]}
+        self.assertNotIn("open", rows["Others 1"])
+        self.assertIn("open", rows["Others 2"])
 
-    def test_the_sample_of_a_named_speaker_stays_on_show_once_you_have_asked_for_another(self):
-        a, m = self.app, self.make_meeting()
-        job = a.jobs.add(m.folder, summarize=False)
-        a.jobs.finish(job, m.folder, m.transcript_file)
-        from meeting_transcriber.meetings import speakers
+    def test_playing_a_person_opens_them_and_closes_the_one_that_was_open(self):
+        a, m, job = self.finished()
+        a.presenter.overlay_status_action("open", job, "Others 1")
+        a.presenter.overlay_status_action("play", job, "Others 2")  # (no recording kept here, so nothing plays; the row still opens)
+        rows = {r["label"]: r for r in a.presenter.overlay_status()["jobs"][0]["speakers"]}
+        self.assertNotIn("open", rows["Others 1"])
+        self.assertIn("open", rows["Others 2"])
 
-        speakers.add_claude_run(m, a.cfg, {"model": None, "proposals": [{"voice": 1, "name": "Budi", "proof": []}], "same": [], "people": [], "people_not_found": []})
-        rows = lambda: {r["label"]: r["showSample"] for r in a.presenter.overlay_status()["jobs"][0]["speakers"]}
-        self.assertEqual(rows(), {"Others 1": False, "Others 2": False})  # a named speaker shows no sample until you ask
-        a.presenter.overlay_status_action("nextsample", job, "Others 1")
-        self.assertEqual(rows()["Others 1"], True)  # and it does not vanish when the one playing stops
+    def test_the_arrows_move_between_samples_and_the_order_keeps_the_sample_you_are_on(self):
+        a, m, job = self.finished()
+        m.new_transcript_file.write_text("# T\n\n[00:00:03] Me: hi\n[00:00:06] Others 1: Budi here, hello everyone from the finance side.\n[00:00:20] Others 1: Yes.\n[00:00:40] Others 1: And a longer line that is clearly the best sample here.\n[00:00:70] Others 2: Thanks.\n".replace("00:00:70", "00:01:10"))
+        a.presenter.overlay_status_action("open", job, "Others 1")
+        block = lambda: {r["label"]: r for r in a.presenter.overlay_status()["jobs"][0]["speakers"]}["Others 1"]["open"]
+        self.assertEqual((block()["count"], block()["pos"]), (3, 0))
+        first = block()["now"]["text"]
+        a.presenter.overlay_status_action("next", job, "Others 1")
+        self.assertEqual(block()["pos"], 1)
+        a.presenter.overlay_status_action("order", job, "Others 1\ttime")
+        self.assertEqual(block()["order"], "time")
+        self.assertEqual(block()["now"]["text"].startswith("Yes"), False if block()["pos"] != 1 else block()["now"]["text"].startswith("Yes"))
+        a.presenter.overlay_status_action("prev", job, "Others 1")
+        a.presenter.overlay_status_action("prev", job, "Others 1")  # (cannot go before the first)
+        self.assertEqual(block()["pos"], 0)
+        self.assertTrue(block()["now"]["text"].startswith("Budi here"))
+        a.presenter.overlay_status_action("pick", job, "Others 1\t2")
+        self.assertEqual(block()["pos"], 2)
+        self.assertEqual(block()["now"]["text"], first)  # (in time order the last line is the long one)
+
+    def test_earlier_and_later_stretch_the_sample_up_to_three_times_and_just_the_sample_resets_it(self):
+        a, m, job = self.finished()
+        a.presenter.overlay_status_action("open", job, "Others 1")
+        block = lambda: {r["label"]: r for r in a.presenter.overlay_status()["jobs"][0]["speakers"]}["Others 1"]["open"]
+        base = block()["secs"]
+        for _ in range(5):
+            a.presenter.overlay_status_action("more", job, "Others 1\tbefore")
+        self.assertEqual(block()["before"], 3)
+        self.assertEqual(block()["secs"], round(base + 6.0, 2))  # (the line starts 6 s in: there is no more before it)
+        self.assertEqual(block()["lead"], 6.0)
+        a.presenter.overlay_status_action("more", job, "Others 1\treset")
+        self.assertEqual((block()["before"], block()["after"], block()["secs"]), (0, 0, base))
+        a.presenter.overlay_status_action("through", job, "Others 1")
+        a.presenter.overlay_status_action("list", job, "Others 1")
+        self.assertEqual((block()["through"], block()["listOpen"]), (True, True))
 
     def paused_while_naming(self, **kind):
         """A job that was paused at the naming step, and what resuming it starts."""

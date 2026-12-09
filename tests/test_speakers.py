@@ -108,13 +108,26 @@ class Names(unittest.TestCase):
 
 
 class Samples(unittest.TestCase):
-    def test_samples_are_the_longer_lines_with_room_to_play(self):
+    def test_every_line_is_a_sample_the_clearest_first(self):
         m = make()
-        cfg = Settings()
-        found = speakers.samples(m, cfg, "Others 2")
-        self.assertEqual(found[0]["at"], "00:44")
-        self.assertTrue(found[0]["text"].startswith("Thanks. The campaign"))
-        self.assertLessEqual(found[0]["end"] - found[0]["start"], speakers.SAMPLE_SECONDS)
+        found = speakers.samples(m, Settings(), "Others 1")
+        self.assertEqual([x["at"] for x in found], ["00:06", "00:41"])  # both lines, not just a few
+        self.assertEqual(found[0]["text"], "Morning. Budi here, I'll cover the budget first.")  # the whole line
+        two = speakers.samples(m, Settings(), "Others 2")
+        self.assertEqual(two[0]["at"], "00:44")
+        self.assertTrue(two[0]["text"].startswith("Thanks. The campaign"))
+
+    def test_a_sample_lasts_as_long_as_its_line_but_not_past_the_next_person_and_never_less_than_two_seconds(self):
+        m = make("# Transcript\n\n[00:00:10] Others 1: Yes.\n[00:00:11] Others 2: Right, so what I wanted to say is something rather longer.\n[00:01:00] Others 1: " + "word " * 80 + "\n")
+        found = {x["at"]: x for x in speakers.samples(m, Settings(), "Others 1")}
+        self.assertEqual(found["00:10"]["end"] - found["00:10"]["start"], speakers.SAMPLE_MIN)  # very short, and Others 2 starts after 1 s
+        self.assertEqual(found["01:00"]["end"] - found["01:00"]["start"], speakers.SAMPLE_MAX)
+        self.assertFalse(found["00:10"]["clear"])
+        self.assertTrue(found["01:00"]["clear"])
+
+    def test_clear_lines_come_before_those_where_someone_else_starts_and_a_very_short_line_comes_last(self):
+        m = make("# Transcript\n\n[00:00:10] Others 1: Yes.\n[00:00:30] Others 1: This one is long but someone cuts in quickly.\n[00:00:31] Others 2: Hold on.\n[00:01:00] Others 1: A clear line of moderate length.\n")
+        self.assertEqual([x["at"] for x in speakers.samples(m, Settings(), "Others 1")], ["01:00", "00:30", "00:10"])
 
     def test_the_system_track_starts_a_little_later_than_the_recording(self):
         self.assertEqual(speakers.track_time(make(), 80.0), 79.75)

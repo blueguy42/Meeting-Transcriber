@@ -433,16 +433,30 @@ The app tells the other people on a call apart by their voices, but a voice has 
 speaker only when the transcript itself shows the name: someone introduces themselves ("Budi here"), is addressed and answers ("Dina,
 over to you"), or says their name in a roll call. Names you already gave the app (*Names and terms*, your notes, the meeting
 title) help it choose between similar spellings, but are never proof on their own. Anyone it cannot prove stays "Others 3". It never
-renames "Me", and never gives two people the same name. The proof for each name is kept in the meeting's `speakers.json`, and hovering a name shows it.
+renames "Me", and never gives two people the same name. The proof for each name is kept in the meeting's `speakers.json` (it is not shown in the panel).
 
 <p align="center">
   <img src="docs/screenshots/speakers-naming.png" alt="Claude reads the transcript and names the speakers it has proof for; the rules it follows" width="900">
 </p>
 
 **You can fix or fill in a name.** Open the finished meeting's tab in the processing panel and open **Speakers**. Each other
-person has a **play button** that plays about six seconds of their voice from the recording, with the words they said under it
-(and a *Next sample* link), so you can recognise them. Click the name (or *Who is this?*) to type one; the box offers the people Claude saw mentioned in the transcript, and names already used in that
-meeting. Pressing *Next sample* while a sample plays stops it. The transcript is rewritten at once, your choice is marked as yours and is never changed by a later run, and the summary
+person has a **play button** that plays a sample of their voice from the recording, and a **⌄** that folds the person open to hear *every* line they said, not just a few:
+
+- **Sample n of N** with **‹ ›** to move between samples, and the words of the line in full. The link under it chooses the order: *Clearest first* (lines where nobody else is talking, then the
+  longest ones, so a voice is easiest to recognise) or *In time order*. Choosing keeps you on the sample you are on.
+- A **player** with a play/pause button and the **sound of the sample** drawn as a waveform that fills in as it plays; click the waveform to jump within the sample.
+  **3 s earlier** and **3 s later** (up to three times each) widen the clip when a sample starts too abruptly. This plays the whole recording, so other voices may be heard.
+- **Where in the meeting**: a strip with one tick per sample (green: only this voice; amber: someone else talks too). Click it to jump to the nearest sample.
+- **All samples**: a folded list of every line with its time and first words, and a **Play through** switch that plays the next sample when one ends.
+- While a person is open the keyboard works: **← →** other sample, **Space** play or pause, **↑ ↓** other person, **Return** name this voice, **Esc** close. (Opening a person gives
+  the panel the keyboard, without bringing the app to the front.)
+
+<p align="center">
+  <img src="docs/screenshots/speakers-listen.png" alt="A person's samples: the collapsed row, an open person with the player, waveform, strip and list of all samples, the order menu, and the keyboard shortcuts" width="900">
+</p>
+
+Click the name (or *Who is this?*, or **Name this voice…**) to type one; the box offers the people Claude saw mentioned in the transcript, and names already used in that
+meeting. Only one person is open at a time, and closing a person (or the tab) stops the sound. The transcript is rewritten at once, your choice is marked as yours and is never changed by a later run, and the summary
 offers an **Update summary** button because it was written with the old names. A meeting stays in the panel for ten minutes after it
 finishes; for any other one use **⋮ → Process a meeting → Name speakers…**.
 
@@ -559,7 +573,7 @@ appears as a group called *My words*.
 | What Claude reads → Documents I add | Give Claude the documents you added (a list with previews; it opens the ones that matter) | on |
 | What Claude reads → Read text inside images | Whether the file chooser's *Read text in images (OCR)* box starts ticked. Greyed out while documents are off | on |
 | Claude → Claude Code | Where the `claude` command is. Found automatically; **Choose another…** to point at a different one | automatic |
-| Claude → Model | Claude Code's default (shown by name), `fable`, `opus`, `sonnet`, `haiku`, the other names Claude Code accepts, or a full model name. Claude Code cannot list what your plan includes; a model it refuses shows up as a failed summary | default |
+| Claude → Model | Claude Code's default (shown by name), or one of the models your own Claude Code lists. The app asks it each time you open Settings (a second or two, without sending anything to a model), so updating Claude Code brings new models here | default |
 
 ### Summary styles and Shortcuts
 
@@ -826,9 +840,13 @@ since the recording started, status, progress, a 300-character preview) and one 
 - Meetings from before `speakers.json` kept this in `meta.json`, `speakers.lines.json` and `speakers.log.json`. They are read as they are, and converted the first time
   something is written; the old files and fields are removed only once the new file gives the same names and line voices (names the old log cannot explain become entries with
   `"time": null`).
-- The Speakers rows are `app/speaker_controller.py` (rows are cached by file times) and the `.sp*` elements of `web/popup/status.js`. A sample is the longer lines where nobody else
-  starts talking within six seconds; `desktop/player.py` plays that stretch of the kept system track (WAV, AAC or FLAC) with `AVAudioPlayer` and a timer. Typing a name uses a
-  native dialog with a combo box (`desktop/macos.ask_name`): the panel never takes the keyboard from the meeting app.
+- The Speakers rows are `app/speaker_controller.py` (rows are cached by file times) and the `.sp*` elements of `web/popup/status.js`. Every line of a person is a sample (`meetings/speakers.samples`): it
+  plays from the line's start to where somebody else starts (at least 2 s, at most 12 s; the transcript only holds start times, so a line's length is guessed from its words), "clear" when
+  nobody else starts within 3 s. `desktop/player.py` plays that stretch of the kept system track (WAV, AAC or FLAC) with `AVAudioPlayer` and a timer that also reports progress ~16 times a second;
+  the page moves only the waveform and the time for those (`window.__prog`), not the whole panel. The waveform comes from `meetings/waveform.py`, which reads the track's loudness once per
+  meeting in a background thread when a person is first opened (nothing is stored). Which person is open, the sample, the order, the extra seconds and *Play through* live in the controller
+  while the panel is open. The status panel is a key-capable window that only becomes key when a person is opened (`StatusPopup.take_keys`) for the shortcuts. Typing a name uses a
+  native dialog with a combo box (`desktop/macos.ask_name`).
   The names it offers are the people in Claude's latest answer (every *person* named in the transcript; each must really appear in it) plus names already used in the meeting: never the
   words of the meeting title or the terms in Settings.
 
@@ -947,12 +965,12 @@ through `processing` (`progress.py`, `control.py`).
 |---|---|
 | `app/` | the running app. `app.py` owns what the parts share (settings, recorder, jobs, the bar), the hotkeys and quitting, and puts five parts together: `recording_controller.py` (record, pause, mute, screenshots, notes, documents), `processing_controller.py` (summarize / transcribe jobs: queue, pause, resume, cancel), `permission_controller.py` (macOS permission prompts), `speaker_controller.py` (the Speakers rows of a finished meeting: samples, renaming) and `bar_presenter.py` (what the bar shows and what its buttons do) |
 | `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs` (the list; `preview.py` is its Quick Look window, shaped by `shape.py`); `morph.py` animates opening, hiding, showing, the glide after a drag and leaving on quit; `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
-| `meetings/` | `meeting.py` (`Meeting`: the one place that knows what a meeting folder holds and what each file is called), `speakers.py` (the other speakers' names: written into `transcript.md`, samples to listen to), `speaker_store.py` (`speakers.json` and the conversion of the older files), then what is in it: `notes.py` (`notes.txt`; panel in `web/notes.html`), `documents.py` (copying, the manifest, the background reader), `ocr.py` (Apple Vision), `audio.py` (the recorded tracks and shrinking them after transcribing) |
+| `meetings/` | `meeting.py` (`Meeting`: the one place that knows what a meeting folder holds and what each file is called), `speakers.py` (the other speakers' names: written into `transcript.md`, samples to listen to), `waveform.py` (the shape of a sample's sound), `speaker_store.py` (`speakers.json` and the conversion of the older files), then what is in it: `notes.py` (`notes.txt`; panel in `web/notes.html`), `documents.py` (copying, the manifest, the background reader), `ocr.py` (Apple Vision), `audio.py` (the recorded tracks and shrinking them after transcribing) |
 | `recording/` | `recorder.py` (mic + system audio, pause, mute), `clock.py` (recording time without pauses), `wavtools.py`, `coreaudio.py`, `device_events.py`, `device_toast.py` and `device_watcher.py` (device changes, the toast wording, and noticing a switch when nothing is recording), `screen.py`, `screenshot.py` (choosing the area), `snap.py` (boxes to snap to), `flash.py` |
 | `transcription/` | `transcribe.py` (the whole flow), `models.py` (`ensure_model`: checks the model is complete, downloads it with progress), `analysis.py` (speech and echo detection), `decoding.py` (Whisper), `checkpoint.py` (resume after pause), `segments.py` (merging, labels, markers), `diarize.py` (telling the other people apart, sherpa-onnx; `diarize_worker.py` is the process its models run in) |
 | `processing/` | `pipeline.py` (the processing flow), `jobs.py` and `progress.py` (progress of the meetings being processed), `estimate.py` (how long each part should take), `control.py` (pausing and cancelling; `Stopped` is raised from the progress reports) |
 | `summary/` | `summarize.py` (the Claude summary), `name_speakers.py` (Claude names the speakers from the transcript, and checks its answer), `docx_export.py` (Word export) |
-| `settings/` | `model.py` (`Settings`: every setting, typed, with its default; the names are the keys of `config.toml`), `config.py` (reading and writing `config.toml`, and paths), `api.py` (validation and the settings window's operations), `window.py` (the window; page in `web/settings/`) |
+| `settings/` | `model.py` (`Settings`: every setting, typed, with its default; the names are the keys of `config.toml`), `config.py` (reading and writing `config.toml`, and paths), `api.py` (validation and the settings window's operations), `claude_models.py` (asks Claude Code which models it has: its stream-json `initialize` request, the one the Agent SDK uses), `window.py` (the window; page in `web/settings/`) |
 | `web/` | the pages shown in the bar's panels and the Settings window. One folder per page (`overlay`, `popup`, `notes`, `settings`): `<name>.html` with its `.css` and `.js` files beside it, in the order the page lists them (`popup` has one pair per popup: `tip`, `toast`, `ctl`, `menu`, `status`, `docs`); `shared/` holds what every page uses; `__init__.py` writes a page's files into its HTML so the web view can load it |
 | `desktop/` | macOS glue: `macos.py` (main thread, dialogs, notifications, Dock), `player.py` (plays a sample of a voice), `hotkeys.py` (global hotkeys), `permissions.py` |
 | `integrations/mcp_server.py`, `cli.py`, `log.py` | MCP server for Claude Desktop, command line, logging |

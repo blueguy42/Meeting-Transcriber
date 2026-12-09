@@ -25,7 +25,8 @@ class BarHost(Protocol):
 
     def overlay_status_action(self, act: str, job_id: int | None, arg: str | None = None) -> None:
         """A button in the processing panel: "summary" | "folder" | "record" | "close" | "pause" | "resume" | "cancel" | "again" | "dismiss",
-        or one in a finished meeting's speakers (arg is the speaker's label): "play" | "nextsample" | "rename" | "resummarize" | "namespeakers"."""
+        or one in a finished meeting's speakers (arg is the speaker's label): "open" | "play" | "prev" | "next" | "pick" | "map" | "seek" | "order" | "more" | "through" | "list" | "rename" | "resummarize" | "namespeakers"
+        (some carry a value after the label, separated by a tab)."""
 
     def overlay_docs(self) -> dict:
         """The list popup's two tabs: {"docs": [...], "shots": [...], "paused", "addKey", "shotKey"}."""
