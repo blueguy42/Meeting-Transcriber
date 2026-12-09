@@ -645,6 +645,51 @@ class Popups(unittest.TestCase):
             self.assertEqual({x for x, _ in edges}, {edges[0][0]})  # switching keeps the edge next to the list
         self.assertEqual(edges[2], edges[0])  # a tall file may sit lower to fit; the next one goes back
 
+    def test_a_picture_or_a_text_file_can_be_zoomed_and_given_any_shape(self):
+        folder = Path(tempfile.mkdtemp())
+        Image.new("RGB", (1600, 900), "white").save(folder / "wide.png")
+        (folder / "notes.txt").write_text("line\n" * 200)
+        self.open_list(tab="docs")
+        self.host.list_docs = [{**self.host.list_docs[0], "id": n} for n in ("wide.png", "notes.txt")]
+        self.host.list_files = {("docs", n): folder / n for n in ("wide.png", "notes.txt")}
+        preview = self.bar.docs.preview
+        self.addCleanup(preview.close)
+        for name in ("wide.png", "notes.txt"):
+            self.bar.docs.on_message({"op": "docs_preview", "id": name})
+            pump(0.3)
+            self.assertTrue(preview.zoomable)
+            self.assertFalse(preview.zoom_buttons[0].isHidden())
+            before = preview.scroll.magnification()
+            preview.zoom(1.25)
+            self.assertAlmostEqual(preview.scroll.magnification(), before * 1.25, delta=0.001)
+            preview.zoom(1 / 1.25 / 1.25)
+            self.assertLess(preview.scroll.magnification(), before)
+            preview.zoom(None)  # back to where it began
+            self.assertAlmostEqual(preview.scroll.magnification(), before, delta=0.001)
+            frame = preview.panel.frame()
+            wide = (frame.size.width + 150) / frame.size.height  # a shape of the user's choosing: the window keeps it
+            preview.panel.setContentSize_((frame.size.width + 150, frame.size.height - preview.panel.frameRectForContentRect_(((0, 0), (10, 10))).size.height + 10))
+            pump(0.2)
+            self.assertAlmostEqual(preview.panel.frame().size.width, frame.size.width + 150, delta=1)
+            self.assertNotAlmostEqual(preview.panel.frame().size.width / preview.panel.frame().size.height, frame.size.width / frame.size.height, delta=0.02)
+        self.bar.docs.on_message({"op": "docs_preview", "id": "wide.png"})
+        self.bar.docs.on_message({"op": "docs_preview", "id": "wide.png"})
+        self.assertIsNone(preview.key)
+
+    def test_a_page_keeps_its_shape_and_has_no_zoom_buttons_of_ours(self):
+        self.open_list(tab="docs")
+        folder = Path(tempfile.mkdtemp())
+        (folder / "p.pdf").write_bytes(b"%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF")
+        self.host.list_docs = [{**self.host.list_docs[0], "id": "p.pdf"}]
+        self.host.list_files = {("docs", "p.pdf"): folder / "p.pdf"}
+        preview = self.bar.docs.preview
+        self.addCleanup(preview.close)
+        self.bar.docs.on_message({"op": "docs_preview", "id": "p.pdf"})
+        pump(0.3)
+        self.assertFalse(preview.zoomable)
+        self.assertTrue(preview.zoom_buttons[0].isHidden())
+        preview.zoom(1.25)  # nothing to do, and no harm
+
     def test_the_preview_goes_with_the_list_and_with_its_row(self):
         self.open_list(tab="docs")
         self.bar.docs.on_message({"op": "docs_preview", "id": "d1"})
