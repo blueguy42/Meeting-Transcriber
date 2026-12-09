@@ -45,18 +45,19 @@
   // ---- a finished meeting's speakers: who the other people are, to fix a name or fill a blank (see meetings/speakers.py). Each person
   // folds open to hear every one of their lines (see app/speaker_controller.py for what the buttons do); one person is open at a time.
   const spOpen = new Set();
-  let orderMenu = null;  // "job|label" whose "Clearest first / In time order" menu is showing
+  let quoteMore = false;  // the whole line shown instead of two lines (kept as you move between samples and people)
+  let orderMenu = null;  // "job|label" whose "Clearest / Chronological" menu is showing
   const PIC = (path, n, w, fill) => '<svg width="' + n + '" height="' + n + '" viewBox="0 0 24 24" fill="' + (fill ? "currentColor" : "none") + '" stroke="' + (fill ? "none" : "currentColor") + '" stroke-width="' + (w || 2.2) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + path + '"/></svg>';
   const P_PLAY = PIC("M7 4l13 8-13 8z", 11, 0, true), P_PLAY_L = PIC("M8 5.5v13l11-6.5z", 13, 0, true), P_PAUSE_L = PIC("M7 5h3.5v14H7zM13.5 5H17v14h-3.5z", 13, 0, true);
   const P_WAVE = PIC("M6 10v4M10 6v12M14 9v6M18 11v2", 13, 2.6), P_PAUSED = PIC("M7 5h3.5v14H7zM13.5 5H17v14h-3.5z", 11, 0, true);
   const P_LEFT = PIC("M15 6l-6 6 6 6", 13), P_RIGHT = PIC("M9 6l6 6-6 6", 13), P_DOWN = PIC("M6 9l6 6 6-6", 10), P_DOWN_C = PIC("M6 9l6 6 6-6", 13), P_UP_C = PIC("M6 15l6-6 6 6", 13);
   const P_LEFT_S = PIC("M15 6l-6 6 6 6", 11), P_RIGHT_S = PIC("M9 6l6 6-6 6", 11);
-  const clock = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
   const mmss = (t) => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(Math.floor(t % 60)).padStart(2, "0");
   const argOf = (label, v) => esc(label) + (v === undefined ? "" : "&#9;" + esc(v));
 
+  const aboutText = (elapsed, secs, rest) => (elapsed === null ? "" : Math.min(elapsed, secs).toFixed(1) + " / ") + secs.toFixed(1) + "s · " + rest;
   function waveBars(o) {  // the sound of the stretch: the bars are drawn from the recording; the dimmer ones are the extra seconds before and after
-    const n = 31, secs = o.secs || 1, lead = Math.min(n, Math.round(n * o.lead / secs)), tail = Math.min(n - lead, Math.round(n * o.tail / secs));
+    const n = 90, secs = o.secs || 1, lead = Math.min(n, Math.round(n * o.lead / secs)), tail = Math.min(n - lead, Math.round(n * o.tail / secs));
     let out = "";
     for (let k = 0; k < n; k++) {
       const h = o.peaks ? 5 + o.peaks[k] * 26 : 8;
@@ -71,30 +72,36 @@
     const A = (act, v, extra) => 'data-act="' + act + '" data-job="' + id + '" data-arg="' + argOf(label, v) + '"' + (extra || "");
     const first = o.pos === 0, last = o.pos === o.count - 1;
     const arrow = (act, icon, off) => '<span class="sp ib2' + (off ? " off" : "") + '" ' + (off ? "" : A(act)) + ' role="button" aria-label="' + (act === "prev" ? "Previous sample" : "Next sample") + '">' + icon + "</span>";
-    const menu = orderMenu === id + "|" + label ? '<div class="menu"><div class="sp mi' + (o.order === "clear" ? " on" : "") + '" data-local="ord" data-job="' + id + '" data-arg="' + esc(label) + '" data-v="clear" role="button"><span class="ck">' + (o.order === "clear" ? "✓" : "") + '</span><span>Clearest first<small>Nobody else talking, then the longest words</small></span></div>' +
-      '<div class="sp mi' + (o.order === "time" ? " on" : "") + '" data-local="ord" data-job="' + id + '" data-arg="' + esc(label) + '" data-v="time" role="button"><span class="ck">' + (o.order === "time" ? "✓" : "") + '</span><span>In time order<small>As the meeting went, from the start</small></span></div></div>' : "";
-    const nav = '<div class="nav">' + arrow("prev", P_LEFT, !many || first) + '<div class="mid">Sample ' + (o.pos + 1) + " of " + o.count +
-      (many ? '<span class="sp srt" data-local="menu" data-job="' + id + '" data-arg="' + esc(label) + '" role="button">' + (o.order === "clear" ? "Clearest first" : "In time order") + " " + P_DOWN + "</span>" : "") + "</div>" + arrow("next", P_RIGHT, !many || last) + menu + "</div>";
-    const quote = '<div><div class="quote">“' + esc(o.now.text) + '”</div><div class="meta">' + esc(o.now.at) + " · " + o.now.len + " s · " + (o.now.clear ? "only this voice" : "someone else talks too") + "</div></div>";
-    const playing = r.playing && !r.paused, secs = o.secs || 1;
-    const tm = r.playing ? clock(o.at || 0) + " / " + clock(secs) : clock(secs);
+    const menu = orderMenu === id + "|" + label ? '<div class="menu"><div class="sp mi' + (o.order === "clear" ? " on" : "") + '" data-local="ord" data-job="' + id + '" data-arg="' + esc(label) + '" data-v="clear" role="button"><span class="ck">' + (o.order === "clear" ? "✓" : "") + '</span><span>Clearest</span></div>' +
+      '<div class="sp mi' + (o.order === "time" ? " on" : "") + '" data-local="ord" data-job="' + id + '" data-arg="' + esc(label) + '" data-v="time" role="button"><span class="ck">' + (o.order === "time" ? "✓" : "") + '</span><span>Chronological</span></div></div>' : "";
+    const rest = o.now.clear ? "only this voice" : "someone else talks too", secs = o.secs || 1;
+    const about = aboutText(r.playing ? o.at || 0 : null, secs, rest);  // how long, and how far it has got while it plays (with a strip it is shown on it, in the middle)
+    const quote = '<div><div class="qbox"><div class="quote' + (quoteMore ? "" : " clamp") + '">“' + esc(o.now.text) + "”</div></div>" + (many ? "" : '<div class="meta ab" data-rest="' + rest + '">' + about + "</div>") + "</div>";
+    const playing = r.playing && !r.paused;
     const pb = '<span class="sp pb' + (r.playing && !r.paused ? " on" : "") + (can ? "" : " off") + '" ' + A("play") + ' data-tip="' + esc(can ? (playing ? "Pause" : "Play") : "The recording was deleted") + '" role="button" aria-label="' + (playing ? "Pause" : "Play") + '">' + (playing ? P_PAUSE_L : P_PLAY_L) + "</span>";
-    const player = '<div class="pl">' + pb + '<div class="sp wv' + (can ? "" : " off") + '" ' + (can ? A("seek", "0", ' data-seek="1"') : "") + ' role="slider" aria-label="Position in the sample">' + waveBars(o) + '</div><span class="tm">' + tm + "</span></div>";
-    const more = !can ? "" : '<div class="chips"><span class="sp cp' + (o.before ? " on" : "") + (o.before >= 3 ? " off" : "") + '" ' + (o.before >= 3 ? "" : A("more", "before")) + ' role="button">' + P_LEFT_S + " " + (o.before ? o.before * 3 : 3) + " s earlier</span>" +
-      '<span class="sp cp' + (o.after ? " on" : "") + (o.after >= 3 ? " off" : "") + '" ' + (o.after >= 3 ? "" : A("more", "after")) + ' role="button">' + (o.after ? o.after * 3 : 3) + " s later " + P_RIGHT_S + "</span>" +
-      (o.before || o.after ? '<span class="sp cp" ' + A("more", "reset") + ' role="button">Just the sample</span>' : "") + "</div>";
+    const player = '<div class="pl"><div class="sp wv' + (can ? "" : " off") + '" ' + (can ? A("seek", "0", ' data-seek="1"') : "") + ' role="slider" aria-label="Position in the sample">' + waveBars(o) + "</div></div>";
+    const nav = '<div class="nav">' + arrow("prev", P_LEFT, !many || first) + '<div class="mid">Sample ' + (o.pos + 1) + "/" + o.count +
+      (many ? '<span class="sp srt" data-local="menu" data-job="' + id + '" data-arg="' + esc(label) + '" role="button">' + (o.order === "clear" ? "Clearest" : "Chronological") + " " + P_DOWN + "</span>" : "") + "</div>" + arrow("next", P_RIGHT, !many || last) + menu + "</div>";
+    const tipFor = (side) => {
+      const n = o[side] * 3, w = side === "before" ? "before" : "after";
+      return n >= 9 ? "Already 9 seconds " + w + " (the most)" : n ? "Add 3 more seconds " + w + " (" + n + " seconds so far)" : "Add 3 seconds " + w + " the sample";
+    };
+    const chip = (side, icon) => '<span data-tip="' + tipFor(side) + '" class="sp cp' + (o[side] ? " on" : "") + (o[side] >= 3 ? " off" : "") + '" ' + (o[side] >= 3 ? "" : A("more", side)) + ' role="button" aria-label="' + tipFor(side) + '">' + icon + "</span>";
+    const more = '<div class="chips">' + (can ? chip("before", P_LEFT_S) : "") + pb + (can ? chip("after", P_RIGHT_S) : "") +
+      (can && (o.before || o.after) ? '<span class="sp cp rs" data-tip="Back to just the sample" ' + A("more", "reset") + ' role="button">Reset</span>' : "") + "</div>";
     let strip = "";
     if (many) {
       const ticks = o.samples.map((s, i) => '<i class="' + (i === o.pos ? "c " : "") + (s.clear ? "" : "o") + '" style="left:' + (s.start / o.total * 100).toFixed(2) + '%"></i>').join("");
-      strip = '<div><div class="mapt">Where in the meeting · ' + o.count + ' samples</div><div class="sp map" ' + A("map", "0", ' data-map="1"') + ' role="button" aria-label="Pick a sample by where it is in the meeting">' + ticks + '</div><div class="mapl"><span>00:00</span><span>' + mmss(o.total) + "</span></div></div>";
+      const here = o.samples[o.pos].start;
+      strip = '<div><div class="mapn"><span style="left:clamp(14px, ' + (here / o.total * 100).toFixed(2) + '%, calc(100% - 14px))">' + mmss(here) + '</span></div><div class="sp map" ' + A("map", "0", ' data-map="1"') + ' role="button" aria-label="Pick a sample by where it is in the meeting">' + ticks + '</div><div class="mapl"><span>00:00</span><span class="ab" data-rest="' + rest + '">' + about + '</span><span>' + mmss(o.total) + "</span></div></div>";
     }
     let list = "";
     if (many) {
-      const rows = o.listOpen ? '<div class="lst">' + o.samples.map((s, i) => '<div class="sp rl' + (i === o.pos ? " cur" : "") + '" ' + A("pick", String(i)) + ' role="button"><span class="t">' + esc(s.at) + '</span><span class="s">' + esc(s.text) + '</span><span class="d' + (s.clear ? "" : " o") + '"></span><span class="g">' + (i === o.pos && r.playing && !r.paused ? P_WAVE : P_PLAY) + "</span></div>").join("") + "</div>" : "";
-      list = '<div class="sp lh" ' + A("list") + ' role="button" aria-expanded="' + o.listOpen + '"><span class="chev">' + (o.listOpen ? CHEV_O : CHEV_C) + "</span>All samples (" + o.count + ')<span class="r">Play through <span class="sp sw' + (o.through ? " on" : "") + '" ' + A("through") + ' role="switch" aria-checked="' + o.through + '"></span></span></div>' + rows;
+      const rows = o.listOpen ? '<div class="lst">' + o.samples.map((s, i) => '<div class="sp rl' + (i === o.pos ? " cur" : "") + '" ' + A("pick", String(i)) + ' role="button"><span class="t">' + esc(s.at) + '</span><span class="s">' + esc(s.text) + '</span><span class="g">' + (i === o.pos && r.playing && !r.paused ? P_WAVE : "") + '</span><span class="d' + (s.clear ? "" : " o") + '"></span></div>').join("") + "</div>" : "";
+      list = '<div class="sp lh" ' + A("list") + ' role="button" aria-expanded="' + o.listOpen + '"><span class="chev">' + (o.listOpen ? CHEV_O : CHEV_C) + "</span>All (" + o.count + ')<span class="r">Auto-play <span class="sp sw' + (o.through ? " on" : "") + '" ' + A("through") + ' role="switch" aria-checked="' + o.through + '"></span></span></div>' + rows;
     }
-    const name = '<button class="b" ' + A("rename") + ">" + (r.name ? "Rename…" : "Name this voice…") + "</button>";
-    return '<div class="lis">' + nav + quote + player + more + strip + list + name + "</div>";
+    const name = '<button class="b" ' + A("rename") + ">" + (r.name ? "Rename…" : "Name…") + "</button>";
+    return '<div class="lis">' + nav + strip + player + more + quote + list + name + "</div>";
   }
 
   function renderSpeakers(j) {
@@ -108,8 +115,8 @@
       const chip = r.name ? '<span class="sp nm ' + (r.by === "user" ? "usr" : "auto") + '" data-act="rename" data-job="' + j.id + '" data-arg="' + label + '" data-tip="' + esc(r.by === "user" ? "Set by you. Click to change." : "Set from the transcript. Click to change.") + '" role="button">' + esc(r.name) + "</span>"
         : '<span class="sp nm ask" data-act="rename" data-job="' + j.id + '" data-arg="' + label + '" data-tip="Click to give this person a name" role="button">Who is this?</span>';
       const has = r.count > 0, isOpen = !!r.open;
-      const play = has ? '<span class="sp pl' + (r.playing && !r.paused ? " on" : "") + (j.canPlay ? "" : " off") + '" data-act="play" data-job="' + j.id + '" data-arg="' + label + '" data-tip="' + esc(!j.canPlay ? "The recording was deleted" : r.playing && !r.paused ? "Pause" : r.paused ? "Play on" : "Hear this person") + '" role="button" aria-label="Play a sample of ' + label + '">' + (r.paused ? P_PAUSED : r.playing ? P_WAVE : P_PLAY) + "</span>" : "";
-      const fold = has ? '<span class="sp cv" data-act="open" data-job="' + j.id + '" data-arg="' + label + '" data-tip="' + (isOpen ? "Close" : "Hear them: " + r.count + (r.count === 1 ? " sample" : " samples")) + '" role="button" aria-expanded="' + isOpen + '" aria-label="' + (isOpen ? "Close" : "Open") + " the samples of " + label + '">' + (isOpen ? P_UP_C : P_DOWN_C) + "</span>" : "";
+      const play = has ? '<span class="sp pl' + (r.playing && !r.paused ? " on" : "") + (j.canPlay ? "" : " off") + '" data-act="play" data-job="' + j.id + '" data-arg="' + label + '" data-tip="' + esc(!j.canPlay ? "The recording was deleted" : r.playing && !r.paused ? "Pause" : r.paused ? "Play on" : "Play") + '" role="button" aria-label="Play a sample of ' + label + '">' + (r.paused ? P_PAUSED : r.playing ? P_WAVE : P_PLAY) + "</span>" : "";
+      const fold = has ? '<span class="sp cv" data-act="open" data-job="' + j.id + '" data-arg="' + label + '" data-tip="' + (isOpen ? "Hide samples" : "Show " + (r.count === 1 ? "the 1 sample" : "all " + r.count + " samples")) + '" role="button" aria-expanded="' + isOpen + '" aria-label="' + (isOpen ? "Close" : "Open") + " the samples of " + label + '">' + (isOpen ? P_UP_C : P_DOWN_C) + "</span>" : "";
       return '<div class="' + (has ? "sp " : "") + 'srow' + (isOpen ? " openrow" : "") + '"' + (has ? ' data-act="open" data-job="' + j.id + '" data-arg="' + label + '" role="button" aria-expanded="' + isOpen + '"' : "") + '><span class="sl">' + label + '</span><span class="ar">→</span>' + chip + '<span class="end">' + play + fold + "</span></div>" + (isOpen ? renderOpen(j, r) : "");
     }).join("");
     let extra = "";
@@ -122,6 +129,7 @@
     const scroll = wrap.querySelector(".rows"), keep = scroll ? scroll.scrollTop : 0, lst = wrap.querySelector(".lst"), keepList = lst ? lst.scrollTop : 0;
     hov = null;
     wrap.innerHTML = renderStatus(spec);
+    window.__fitQuote();
     const again = wrap.querySelector(".rows");
     if (again) again.scrollTop = keep;
     const l2 = wrap.querySelector(".lst");
@@ -130,9 +138,39 @@
     report();
   }
   function toggleSpeakers(id) {
-    spOpen.has(id) ? spOpen.delete(id) : spOpen.add(id);
+    if (spOpen.has(id)) { spOpen.delete(id); post({ op: "status_stopsound" }); } else spOpen.add(id);
     redraw();
   }
+
+  // A line longer than two lines is cut with a "show more" under it (and "Show Less" once opened).
+  window.__fitQuote = function (tries) {
+    const q = wrap.querySelector(".lis .quote");
+    if (!q) return;
+    if (!q.offsetWidth) {  // not laid out yet (the panel is still opening): look again on the next frame
+      if ((tries || 0) < 30) requestAnimationFrame(() => window.__fitQuote((tries || 0) + 1));
+      return;
+    }
+    const lh = parseFloat(getComputedStyle(q).lineHeight) || 18;
+    // How tall the whole line is, measured without the cut, in layout pixels (not the scaled ones of an animation in progress).
+    const cut = q.classList.contains("clamp");
+    q.classList.remove("clamp");
+    const long = q.offsetHeight > lh * 2.5;
+    if (cut) q.classList.add("clamp");
+    const box = q.parentNode;  // the whole box is the button; the link only says what it does
+    const had = box.querySelector(".qm");
+    if (had) had.remove();
+    if (!long) return;
+    box.classList.add("sp", "long");
+    box.classList.toggle("cut", !quoteMore);
+    box.dataset.local = "quote";
+    box.setAttribute("role", "button");
+    box.setAttribute("aria-expanded", String(quoteMore));
+    const m = document.createElement("span");
+    m.className = "qm";
+    m.textContent = quoteMore ? "Show Less" : "…Show More";
+    box.appendChild(m);
+    if (tries) window.dispatchEvent(new Event("resize"));  // found late: the places of the buttons are measured again
+  };
 
   // The sound's progress: a few times a second Python says how far the sample has got. Only the bars and the time move; the panel is not drawn again.
   window.__prog = function (elapsed, secs, label) {
@@ -142,8 +180,8 @@
     bars.forEach((b, k) => b.classList.toggle("p", k / n < f));
     const ph = w.querySelector(".ph");
     if (ph) ph.style.left = Math.min(100, f * 100) + "%";
-    const tm = wrap.querySelector(".lis .tm");
-    if (tm) tm.textContent = clock(elapsed) + " / " + clock(secs);
+    const ab = wrap.querySelector(".lis .ab");
+    if (ab) ab.textContent = aboutText(elapsed, secs, ab.dataset.rest);
   };
 
   // What a click on the waveform or the strip means: how far along the sample, or which sample is nearest in time.
@@ -163,6 +201,7 @@
   // Buttons that only change what is drawn (the order menu), or that need the menu closed once used.
   window.__local = function (row) {
     const key = row.dataset.job + "|" + row.dataset.arg;
+    if (row.dataset.local === "quote") { quoteMore = !quoteMore; redraw(); return; }
     if (row.dataset.local === "menu") { orderMenu = orderMenu === key ? null : key; redraw(); return; }
     orderMenu = null;
     post({ op: "status_order", id: Number(row.dataset.job), arg: row.dataset.arg + "\t" + row.dataset.v });
@@ -225,9 +264,11 @@
     const wasOpen = openOf(spec.jobs) === id;  // (before your choice starts to count)
     touched = true;
     openJob = wasOpen ? null : id;
+    post({ op: "status_stopsound" });  // another tab on show: the sound of this one stops
     const scroll = wrap.querySelector(".rows"), keep = scroll ? scroll.scrollTop : 0;
     hov = null;
     wrap.innerHTML = renderStatus(spec);
+    window.__fitQuote();
     const again = wrap.querySelector(".rows");
     if (again) { again.scrollTop = keep; const t = again.querySelector('.tb2[data-job="' + openJob + '"]'); if (t) t.scrollIntoView({ block: "nearest" }); }
     lastJson = "";

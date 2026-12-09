@@ -93,28 +93,40 @@
   .lis .mi small { display: block; font-size: 11px; color: #a9aab4; }
   .lis .mi .ck { width: 12px; color: #64a8ff; flex: none; }
   .lis .quote { font-size: 13px; line-height: 1.4; color: #fff; }
+  .lis .qbox { position: relative; border-radius: 6px; }
+  .lis .qbox.long { cursor: pointer; margin: -2px -4px; padding: 2px 4px; }
+  .lis .qm { font-size: 11.5px; color: #64a8ff; }
+  .lis .qbox:not(.cut) .qm { display: block; margin-top: 2px; }
+  .lis .qbox.cut .qm { position: absolute; right: 4px; bottom: 2px; line-height: 1.4; }  /* no background of its own: the hover tint shows through */
+  .lis .quote.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    /* the end of the second line fades out under "…Show More" (a mask, so nothing opaque covers the hover tint) */
+    -webkit-mask-image: linear-gradient(#000, #000), linear-gradient(90deg, #000 calc(100% - 124px), transparent calc(100% - 86px));
+    -webkit-mask-size: 100% calc(100% - 1.4em), 100% 1.4em; -webkit-mask-position: 0 0, 0 100%; -webkit-mask-repeat: no-repeat; }
   .lis .meta { font-size: 11.5px; color: #a9aab4; margin-top: 3px; }
   .lis .pl { display: flex; align-items: center; gap: 8px; }
   .lis .pb { width: 32px; height: 32px; border-radius: 50%; background: #fff; color: #1c1c20; display: flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
   .lis .pb.on { background: #64a8ff; color: #0b1e33; }
   .lis .pb.off { opacity: .4; cursor: default; }
-  .lis .wv { position: relative; flex: 1; height: 32px; display: flex; align-items: center; gap: 2px; cursor: pointer; }
+  .lis .wv { position: relative; flex: 1; min-width: 0; height: 32px; display: flex; align-items: center; gap: 1px; cursor: pointer; }
   .lis .wv.off { opacity: .4; cursor: default; }
-  .lis .wv i { flex: 1; min-width: 1px; border-radius: 2px; background: rgba(255,255,255,.3); }
+  .lis .wv i { flex: 1 1 0; width: 0; min-width: 1px; border-radius: 1px; background: rgba(255,255,255,.3); }
   .lis .wv i.p { background: #64a8ff; }
   .lis .wv i.x { opacity: .45; }
   .lis .wv .ph { position: absolute; top: 0; bottom: 0; width: 1.5px; background: #fff; opacity: .0; pointer-events: none; }
-  .lis .tm { font-size: 11.5px; color: #a9aab4; font-variant-numeric: tabular-nums; flex: none; min-width: 60px; text-align: right; }
-  .lis .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .lis .chips { position: relative; display: flex; gap: 12px; justify-content: center; align-items: center; }
   .lis .cp { font-size: 11.5px; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(255,255,255,.2); color: #dfe6ee; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
   .lis .cp.on { border-color: #64a8ff; color: #9dc0ff; }
+  .lis .cp.rs { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }  /* beside the arrows, so the play button stays in the middle */
   .lis .cp.off { opacity: .35; cursor: default; }
-  .lis .mapt { font-size: 11.5px; color: #a9aab4; margin-bottom: 4px; }
   .lis .map { position: relative; height: 22px; border-radius: 6px; background: rgba(255,255,255,.07); cursor: pointer; }
   .lis .map i { position: absolute; top: 5px; bottom: 5px; width: 2px; margin-left: -1px; background: #7be495; border-radius: 1px; }
   .lis .map i.o { background: #ffb340; }
   .lis .map i.c { top: 2px; bottom: 2px; width: 3px; background: #64a8ff; }
-  .lis .mapl { display: flex; justify-content: space-between; font-size: 10.5px; color: #8d8e98; margin-top: 2px; }
+  .lis .mapl { display: grid; grid-template-columns: 1fr auto 1fr; font-size: 10.5px; color: #8d8e98; margin-top: 3px; }
+  .lis .mapl span:last-child { text-align: right; }
+  .lis .mapl .ab { color: #a9aab4; }
+  .lis .mapn { position: relative; height: 14px; margin-bottom: 2px; }  /* where the sample on show starts, above its tick */
+  .lis .mapn span { position: absolute; transform: translateX(-50%); font-size: 10.5px; font-weight: 600; color: #64a8ff; font-variant-numeric: tabular-nums; }
   .lis .lh { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #ececf0; cursor: pointer; }
   .lis .lh .chev { display: flex; width: 12px; color: #8d8e98; }
   .lis .lh .r { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #a9aab4; }
@@ -129,6 +141,6 @@
   .lis .rl .s { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #dfe6ee; }
   .lis .rl .d { width: 6px; height: 6px; border-radius: 50%; background: #7be495; flex: none; }
   .lis .rl .d.o { background: #ffb340; }
-  .lis .rl .g { color: #a9aab4; display: flex; flex: none; }
+  .lis .rl .g { color: #64a8ff; display: flex; flex: none; }
   .lis .sp.hov { background: rgba(255,255,255,.1); }
   .lis .b { flex: none; width: 100%; }

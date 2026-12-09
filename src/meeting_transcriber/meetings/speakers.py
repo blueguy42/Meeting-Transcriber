@@ -16,7 +16,6 @@ from . import numbering, speaker_store as store
 from .meeting import Meeting
 
 LINE = re.compile(r"^\[(\d+):(\d\d):(\d\d)\] ([^:\n]+): (.*)$")
-SAMPLE_MAX = 12.0  # the most a sample plays (the line is over, or somebody else starts, sooner)
 SAMPLE_MIN = 2.0  # the least: a very short line is still long enough to hear
 CLEAR_GAP = 3.0  # a line is "clear" when nobody else starts talking within this many seconds of its start
 CHARS_PER_SECOND = 15.0  # about how fast people speak, to tell how long a line lasts (the transcript only has where lines start)
@@ -242,9 +241,9 @@ def samples(meeting: Meeting, cfg: Settings, raw: str) -> list[dict]:
         if not mine[i]:
             continue
         nxt = next((spoken[j][0] for j in range(i + 1, len(spoken)) if not mine[j]), None)
-        room = SAMPLE_MAX if nxt is None else max(0.0, nxt - t)
+        room = float("inf") if nxt is None else max(0.0, nxt - t)
         text = text.strip()
-        length = max(SAMPLE_MIN, min(room, SAMPLE_MAX, len(text) / CHARS_PER_SECOND + 1.0))
+        length = max(SAMPLE_MIN, min(room, len(text) / CHARS_PER_SECOND + 1.0))  # (no cap: a long line plays as long as it lasts)
         found.append({"start": t, "end": t + length, "text": text if len(text) <= 400 else text[:397].rstrip() + "…",
                       "at": f"{int(t) // 60:02d}:{int(t) % 60:02d}", "clear": room >= CLEAR_GAP})
     found.sort(key=lambda x: (len(x["text"]) < SHORT_LINE, not x["clear"], -len(x["text"]), x["start"]))

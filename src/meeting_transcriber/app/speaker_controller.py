@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 EXTRA = 3.0  # seconds one press of "earlier" or "later" adds around a sample
 EXTRA_MAX = 3  # presses each way
-BARS = 31  # bars drawn for the sound of a sample
+BARS = 90  # bars drawn for the sound of a sample
 LIST_TEXT = 90  # characters of a line shown in the list of samples
 ACTS = ("open", "play", "prev", "next", "pick", "map", "seek", "order", "more", "through", "list", "rename", "resummarize", "namespeakers")  # buttons of the Speakers rows
 
@@ -163,7 +163,7 @@ class SpeakerController:
         elif act in ("prev", "next"):
             self._go(meeting, key, view, ordered, min(max(pos + (1 if act == "next" else -1), 0), len(ordered) - 1))
         elif act in ("pick", "map"):
-            self._go(meeting, key, view, ordered, int(value), play=True)
+            self._go(meeting, key, view, ordered, int(value))
         elif act == "seek":
             self._seek(meeting, key, view, ordered[pos], float(value))
         elif act == "order":
@@ -176,6 +176,11 @@ class SpeakerController:
         elif act == "list":
             view.list_open = not view.list_open
         self.refresh()
+
+    def stop(self) -> None:
+        """Stop the sound, whatever the reason (the panel closed, another meeting's tab on show, the tab gone)."""
+        if self.playing is not None or self.player.playing:
+            self.player.stop()
 
     def refresh(self) -> None:
         bar = self.app.bar
@@ -223,13 +228,22 @@ class SpeakerController:
         if pos + 1 < len(ordered):
             self._play(meeting, key, view, ordered[pos + 1])
 
-    def _go(self, meeting: Meeting, key, view: View, ordered: list[dict], pos: int, play: bool = False) -> None:
-        """Move to another sample; if one is playing (or you picked it) it plays at once."""
+    def _follow(self, meeting: Meeting, key, view: View, sample: dict) -> None:
+        """The sample on show changed: if this person's sound is playing, the new one plays at once; if it was paused it is let go (the new one waits
+        for Play), and if nothing was playing nothing starts."""
+        if self.playing != key or not self.player.playing:
+            return
+        if self.paused:
+            self.player.stop()
+        else:
+            self._play(meeting, key, view, sample)
+
+    def _go(self, meeting: Meeting, key, view: View, ordered: list[dict], pos: int) -> None:
+        """Move to another sample."""
         if not 0 <= pos < len(ordered):
             return
         view.cur, view.before, view.after = ordered[pos]["start"], 0, 0
-        if play or (self.playing == key and self.player.playing):
-            self._play(meeting, key, view, ordered[pos])
+        self._follow(meeting, key, view, ordered[pos])
 
     def _more(self, meeting: Meeting, key, view: View, sample: dict, which: str) -> None:
         if which == "before":
@@ -238,8 +252,7 @@ class SpeakerController:
             view.after = min(view.after + 1, EXTRA_MAX)
         else:
             view.before = view.after = 0
-        if self.playing == key and self.player.playing:
-            self._play(meeting, key, view, sample)
+        self._follow(meeting, key, view, sample)
 
     def _seek(self, meeting: Meeting, key, view: View, sample: dict, fraction: float) -> None:
         lo, hi = self._stretch(view, sample)

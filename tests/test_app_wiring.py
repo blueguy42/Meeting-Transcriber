@@ -274,6 +274,33 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("open", rows["Others 1"])
         self.assertIn("open", rows["Others 2"])
 
+    def test_the_sound_stops_when_the_panel_goes_away_or_another_tab_is_shown(self):
+        a, m, job = self.finished()
+        a.speakers.playing = (str(m.folder), "Others 1")
+        with mock.patch.object(a.speakers.player, "stop") as stop:
+            a.presenter.overlay_status_action("stopsound", None)
+        stop.assert_called_once_with()
+        a.speakers.playing = (str(m.folder), "Others 1")
+        with mock.patch.object(a.speakers.player, "stop") as stop:
+            a.presenter.overlay_status_action("dismiss", job)
+        stop.assert_called_once_with()
+
+    def test_a_new_sample_plays_only_if_the_sound_was_playing(self):
+        a, m, job = self.finished()
+        m.new_transcript_file.write_text("# T\n\n[00:00:03] Me: hi\n[00:00:06] Others 1: Budi here, hello everyone from the finance side.\n[00:00:40] Others 1: And a longer line that is clearly the best sample here.\n[00:01:10] Others 2: Thanks.\n")
+        key = (str(m.folder), "Others 1")
+        a.presenter.overlay_status_action("open", job, "Others 1")
+        with mock.patch.object(a.speakers, "_play", return_value=True) as play, mock.patch.object(a.speakers.player, "stop") as stop:
+            a.presenter.overlay_status_action("next", job, "Others 1")  # nothing playing: nothing starts
+            self.assertEqual((play.call_count, stop.call_count), (0, 0))
+            a.speakers.playing, a.speakers.paused = key, False
+            with mock.patch.object(type(a.speakers.player), "playing", new_callable=mock.PropertyMock, return_value=True):
+                a.presenter.overlay_status_action("prev", job, "Others 1")  # playing: the new one plays
+                self.assertEqual(play.call_count, 1)
+                a.speakers.paused = True
+                a.presenter.overlay_status_action("next", job, "Others 1")  # paused: it is let go and the new one waits
+                self.assertEqual((play.call_count, stop.call_count), (1, 1))
+
     def test_the_arrows_move_between_samples_and_the_order_keeps_the_sample_you_are_on(self):
         a, m, job = self.finished()
         m.new_transcript_file.write_text("# T\n\n[00:00:03] Me: hi\n[00:00:06] Others 1: Budi here, hello everyone from the finance side.\n[00:00:20] Others 1: Yes.\n[00:00:40] Others 1: And a longer line that is clearly the best sample here.\n[00:00:70] Others 2: Thanks.\n".replace("00:00:70", "00:01:10"))

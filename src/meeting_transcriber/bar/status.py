@@ -36,6 +36,10 @@ class StatusPopup(Popup):
         if panel.isVisible() and not panel.isKeyWindow():
             panel.makeKeyWindow()
 
+    def hide(self) -> None:
+        super().hide()
+        self.bar.host.overlay_status_action("stopsound", None)  # nobody can hear a sample from a panel that is gone
+
     def toggle(self) -> None:
         self.close() if self.wanted else self.open()
 
@@ -110,7 +114,7 @@ class StatusPopup(Popup):
             self.bar.host.overlay_status_action("close", None)
         elif op in ("status_summary", "status_folder", "status_record", "status_pause", "status_resume", "status_cancel", "status_again", "status_dismiss",
                     "status_play", "status_open", "status_prev", "status_next", "status_pick", "status_map", "status_seek", "status_order", "status_more",
-                    "status_through", "status_list", "status_rename", "status_resummarize", "status_namespeakers"):
+                    "status_through", "status_list", "status_stopsound", "status_rename", "status_resummarize", "status_namespeakers"):
             if op in ("status_open", "status_play"):
                 self.take_keys()  # (opening a person: the arrow keys and Space are theirs from now on)
             self.bar.host.overlay_status_action(op[len("status_"):], msg.get("id"), msg.get("arg"))

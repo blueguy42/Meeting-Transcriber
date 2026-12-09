@@ -121,7 +121,7 @@ class Samples(unittest.TestCase):
         m = make("# Transcript\n\n[00:00:10] Others 1: Yes.\n[00:00:11] Others 2: Right, so what I wanted to say is something rather longer.\n[00:01:00] Others 1: " + "word " * 80 + "\n")
         found = {x["at"]: x for x in speakers.samples(m, Settings(), "Others 1")}
         self.assertEqual(found["00:10"]["end"] - found["00:10"]["start"], speakers.SAMPLE_MIN)  # very short, and Others 2 starts after 1 s
-        self.assertEqual(found["01:00"]["end"] - found["01:00"]["start"], speakers.SAMPLE_MAX)
+        self.assertAlmostEqual(found["01:00"]["end"] - found["01:00"]["start"], len(("word " * 80).strip()) / 15 + 1.0)  # as long as its words last, however long
         self.assertFalse(found["00:10"]["clear"])
         self.assertTrue(found["01:00"]["clear"])
 

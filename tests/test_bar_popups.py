@@ -367,17 +367,47 @@ class Popups(unittest.TestCase):
         self.evaluate("document.querySelectorAll('.srow')[1].querySelector('.nm').click()")
         self.assertEqual(self.host.calls[-1][1], "rename")
 
+    def test_hiding_the_panel_and_switching_tabs_tell_the_app_to_stop_the_sound(self):
+        self.finished_meeting()
+        self.host.calls.clear()
+        self.bar.status.close()
+        self.assertIn(("status", "stopsound", None), self.host.calls)
+
     def test_an_open_person_shows_the_sample_with_its_player_and_where_it_is_in_the_meeting(self):
         self.finished_meeting(self.open_block())
         self.evaluate("document.querySelector('.sph').click()")
         text = self.evaluate("document.querySelector('.lis').innerText")
-        for part in ("Sample 1 of 3", "Clearest first", "Can I add something on the vendor side?", "01:20 · 6 s · only this voice", "0:06", "3 s earlier", "3 s later", "Where in the meeting · 3 samples", "All samples (3)", "Name this voice"):
+        for part in ("Sample 1/3", "Clearest", "Can I add something on the vendor side?", "6.0s · only this voice", "All (3)", "Name…"):
             self.assertIn(part, text)
-        self.assertEqual(self.evaluate("document.querySelectorAll('.lis .wv i').length"), 31)
+        self.assertEqual(self.evaluate("document.querySelectorAll('.lis .wv i').length"), 90)
         self.assertEqual(self.evaluate("document.querySelectorAll('.lis .map i').length"), 3)
+        self.assertEqual(self.evaluate("document.querySelector('.lis .mapl').textContent"), "00:006.0s · only this voice03:20")  # the times of the meeting above the strip
+        self.assertEqual(self.evaluate("document.querySelector('.lis .mapn').textContent"), "01:20")  # where this sample starts, under it
         self.assertEqual(self.evaluate("document.querySelectorAll('.lis .map i.o').length"), 1)  # the amber one: someone else talks too
         self.assertEqual(self.evaluate("document.querySelectorAll('.lst').length"), 0)  # the list of all samples is folded away
         self.assertTrue(self.evaluate("document.querySelector('.lis .nav .ib2').classList.contains('off')"))  # nothing before the first sample
+
+    def test_a_line_longer_than_two_lines_is_cut_with_show_more_and_the_choice_is_kept(self):
+        long = "A fairly long sentence that goes on and on about the vendor contract and the budget. " * 6
+        block = self.open_block()
+        block["now"] = {**block["now"], "text": long}
+        self.finished_meeting(block)
+        self.evaluate("document.querySelector('.sph').click()")
+        self.assertTrue(self.evaluate("document.querySelector('.lis .quote').classList.contains('clamp')"))
+        self.assertEqual(self.evaluate("document.querySelector('.lis .qm').textContent"), "…Show More")
+        self.evaluate("document.querySelector('.lis .qm').click()")
+        pump(0.2)
+        self.assertFalse(self.evaluate("document.querySelector('.lis .quote').classList.contains('clamp')"))
+        self.assertEqual(self.evaluate("document.querySelector('.lis .qm').textContent"), "Show Less")
+        self.host.status_jobs[0]["speakers"][1]["open"]["pos"] = 1  # another sample: still open
+        self.bar.status.render_tabs()
+        pump(0.3)
+        self.assertFalse(self.evaluate("document.querySelector('.lis .quote').classList.contains('clamp')"))
+
+    def test_a_short_line_has_no_show_more(self):
+        self.finished_meeting(self.open_block())
+        self.evaluate("document.querySelector('.sph').click()")
+        self.assertFalse(self.evaluate("!!document.querySelector('.lis .qm')"))
 
     def test_the_player_buttons_reach_the_app_with_the_person_and_a_value(self):
         self.finished_meeting(self.open_block(listOpen=True))
@@ -393,7 +423,7 @@ class Popups(unittest.TestCase):
         self.finished_meeting(self.open_block())
         self.evaluate("document.querySelector('.sph').click()")
         self.evaluate("document.querySelector('.lis .srt').click()")
-        self.assertIn("In time order", self.evaluate("document.querySelector('.lis .menu').innerText"))
+        self.assertIn("Chronological", self.evaluate("document.querySelector('.lis .menu').innerText"))
         self.evaluate("document.querySelector('.lis .mi[data-v=time]').click()")
         self.assertEqual(self.host.calls[-1][1], "order")
         self.assertEqual(self.host.status_args[-1], "Others 2\ttime")
@@ -403,17 +433,18 @@ class Popups(unittest.TestCase):
         self.finished_meeting(self.open_block(), canPlay=True)
         self.evaluate("document.querySelector('.sph').click()")
         self.evaluate("window.__prog(3, 6, 'Others 2')")
-        self.assertEqual(self.evaluate("document.querySelector('.lis .tm').textContent"), "0:03 / 0:06")
+        self.assertEqual(self.evaluate("document.querySelector('.lis .ab').textContent"), "3.0 / 6.0s · only this voice")
         played = self.evaluate("document.querySelectorAll('.lis .wv i.p').length")
-        self.assertTrue(14 <= played <= 17)
+        self.assertTrue(42 <= played <= 48)
 
     def test_a_deleted_recording_dims_the_player_and_a_single_sample_has_no_navigation(self):
         self.finished_meeting(self.open_block(count=1, samples=self.open_block()["samples"][:1]), canPlay=False)
         self.evaluate("document.querySelector('.sph').click()")
         self.assertTrue(self.evaluate("document.querySelector('.lis .pb').classList.contains('off')"))
         self.assertFalse(self.evaluate("!!document.querySelector('.lis .map')"))
+        self.assertEqual(self.evaluate("document.querySelector('.lis .meta').textContent"), "6.0s · only this voice")  # no strip to carry it: it stays under the words
         self.assertFalse(self.evaluate("!!document.querySelector('.lis .lh')"))
-        self.assertFalse(self.evaluate("!!document.querySelector('.lis .chips')"))
+        self.assertFalse(self.evaluate("!!document.querySelector('.lis .cp')"))  # no 3 s chips without a recording, only the dimmed play button
 
     def test_a_stale_summary_offers_to_be_updated_and_a_deleted_recording_dims_the_play_button(self):
         self.finished_meeting(speakersStale=True, canPlay=False)

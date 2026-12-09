@@ -442,12 +442,12 @@ renames "Me", and never gives two people the same name. The proof for each name 
 **You can fix or fill in a name.** Open the finished meeting's tab in the processing panel and open **Speakers**. Each other
 person has a **play button** that plays a sample of their voice from the recording, and a **⌄** that folds the person open to hear *every* line they said, not just a few:
 
-- **Sample n of N** with **‹ ›** to move between samples, and the words of the line in full. The link under it chooses the order: *Clearest first* (lines where nobody else is talking, then the
-  longest ones, so a voice is easiest to recognise) or *In time order*. Choosing keeps you on the sample you are on.
+- **Sample n/N** with **‹ ›** to move between samples, and the words of the line in full. The link under it chooses the order: *Clearest* (lines where nobody else is talking, then the
+  longest ones, so a voice is easiest to recognise) or *Chronological*. Choosing keeps you on the sample you are on.
+- A **strip of the meeting**, above the words, with one tick per sample (green: only this voice; amber: someone else talks too). Click it to jump to the nearest sample.
 - A **player** with a play/pause button and the **sound of the sample** drawn as a waveform that fills in as it plays; click the waveform to jump within the sample.
-  **3 s earlier** and **3 s later** (up to three times each) widen the clip when a sample starts too abruptly. This plays the whole recording, so other voices may be heard.
-- **Where in the meeting**: a strip with one tick per sample (green: only this voice; amber: someone else talks too). Click it to jump to the nearest sample.
-- **All samples**: a folded list of every line with its time and first words, and a **Play through** switch that plays the next sample when one ends.
+  **‹ 3s** and **3s ›** (up to three times each) widen the clip when a sample starts too abruptly. This plays the whole recording, so other voices may be heard.
+- **All**: a folded list of every line with its time and first words, and a **Auto-play** switch that plays the next sample when one ends.
 - While a person is open the keyboard works: **← →** other sample, **Space** play or pause, **↑ ↓** other person, **Return** name this voice, **Esc** close. (Opening a person gives
   the panel the keyboard, without bringing the app to the front.)
 
@@ -455,7 +455,7 @@ person has a **play button** that plays a sample of their voice from the recordi
   <img src="docs/screenshots/speakers-listen.png" alt="A person's samples: the collapsed row, an open person with the player, waveform, strip and list of all samples, the order menu, and the keyboard shortcuts" width="900">
 </p>
 
-Click the name (or *Who is this?*, or **Name this voice…**) to type one; the box offers the people Claude saw mentioned in the transcript, and names already used in that
+Click the name (or *Who is this?*, or **Name…**) to type one; the box offers the people Claude saw mentioned in the transcript, and names already used in that
 meeting. Only one person is open at a time, and closing a person (or the tab) stops the sound. The transcript is rewritten at once, your choice is marked as yours and is never changed by a later run, and the summary
 offers an **Update summary** button because it was written with the old names. A meeting stays in the panel for ten minutes after it
 finishes; for any other one use **⋮ → Process a meeting → Name speakers…**.
@@ -841,10 +841,10 @@ since the recording started, status, progress, a 300-character preview) and one 
   something is written; the old files and fields are removed only once the new file gives the same names and line voices (names the old log cannot explain become entries with
   `"time": null`).
 - The Speakers rows are `app/speaker_controller.py` (rows are cached by file times) and the `.sp*` elements of `web/popup/status.js`. Every line of a person is a sample (`meetings/speakers.samples`): it
-  plays from the line's start to where somebody else starts (at least 2 s, at most 12 s; the transcript only holds start times, so a line's length is guessed from its words), "clear" when
+  plays from the line's start to where somebody else starts (at least 2 s, no upper limit; the transcript only holds start times, so a line's length is guessed from its words), "clear" when
   nobody else starts within 3 s. `desktop/player.py` plays that stretch of the kept system track (WAV, AAC or FLAC) with `AVAudioPlayer` and a timer that also reports progress ~16 times a second;
   the page moves only the waveform and the time for those (`window.__prog`), not the whole panel. The waveform comes from `meetings/waveform.py`, which reads the track's loudness once per
-  meeting in a background thread when a person is first opened (nothing is stored). Which person is open, the sample, the order, the extra seconds and *Play through* live in the controller
+  meeting in a background thread when a person is first opened (nothing is stored). Which person is open, the sample, the order, the extra seconds and *Auto-play* live in the controller
   while the panel is open. The status panel is a key-capable window that only becomes key when a person is opened (`StatusPopup.take_keys`) for the shortcuts. Typing a name uses a
   native dialog with a combo box (`desktop/macos.ask_name`).
   The names it offers are the people in Claude's latest answer (every *person* named in the transcript; each must really appear in it) plus names already used in the meeting: never the

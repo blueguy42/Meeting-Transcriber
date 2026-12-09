@@ -248,7 +248,10 @@ class BarPresenter:
         elif act == "again" and job and job["state"] in ("cancelled", "failed"):  # (a finished transcript is kept)
             self.app.processing.process_again(job)
         elif act == "dismiss" and job:
+            self.app.speakers.stop()
             self.jobs.dismiss(job_id)
+        elif act == "stopsound":
+            self.app.speakers.stop()
         elif act in SPEAKER_ACTS and job and job["state"] == "done":
             self.app.speakers.act(act, job, arg)
         elif act == "record" and not self.rec.recording:

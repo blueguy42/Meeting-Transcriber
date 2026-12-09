@@ -27,6 +27,7 @@
     const scroll = wrap.querySelector(".rows"), tabWas = wrap.querySelector(".card.docs"), keep = scroll && !(s.kind === "docs" && tabWas && tabWas.dataset.tab !== s.tab) ? scroll.scrollTop : 0;
     wrap.innerHTML = s.kind === "tip" ? renderTip(s) : s.kind === "toast" ? renderToast(s) : s.kind === "ctl" ? renderCtl(s) : s.kind === "menu" ? renderMenu(s) : s.kind === "docs" ? renderDocs(s) : renderStatus(s);
     if (s.kind === "menu") alignSubs();
+    if (s.kind === "status" && window.__fitQuote) window.__fitQuote();
     const again = wrap.querySelector(".rows");
     if (again && keep) again.scrollTop = keep;  // the list is redrawn every second while files are being read: stay where you were
     const lstWas = keepList && wrap.querySelector(".lst");
