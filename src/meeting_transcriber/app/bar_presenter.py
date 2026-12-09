@@ -201,14 +201,14 @@ class BarPresenter:
             {"id": "style", "label": "Summary style", "sub": styles},
             *([{"id": "words", "label": "Names and terms", "sub": [{"id": f"words:{i}", "label": g.get("name", ""), "checked": bool(g.get("on"))}
                                                                   for i, g in enumerate(self.app.cfg.word_groups)]}] if self.app.cfg.word_groups else []),
+            {"divider": True},
             {"id": "process", "label": "Process a meeting", "sub": [  # the steps in their order
                 {"id": "transcribe", "label": "Transcribe…"},
                 {"id": "speakers", "label": "Name speakers…"},
                 {"id": "summarize", "label": "Summarize…"},
             ]},
-            {"divider": True},
-            {"id": "settings", "label": "Settings…", "hint": "⌘,"},
             {"id": "folder", "label": "Open meetings folder"},
+            {"id": "settings", "label": "Settings…", "hint": "⌘,"},
         ]
 
     def overlay_menu_click(self, item_id):
