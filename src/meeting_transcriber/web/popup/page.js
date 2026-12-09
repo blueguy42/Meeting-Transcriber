@@ -32,6 +32,7 @@
     if (again && keep) again.scrollTop = keep;  // the list is redrawn every second while files are being read: stay where you were
     const lstWas = keepList && wrap.querySelector(".lst");
     if (lstWas) lstWas.scrollTop = keepList;  // and so is the list of samples
+    if (s.kind === "status" && window.__fitList) window.__fitList();  // unless another sample is the current one now
     const added = s.kind === "docs" && s.reveal && [...wrap.querySelectorAll(".dr")].find((r) => r.dataset.id === s.reveal);
     if (added) added.scrollIntoView({ block: "nearest" });  // what you just added is in view
     report();

@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 EXTRA = 3.0  # seconds one press of "earlier" or "later" adds around a sample
 EXTRA_MAX = 3  # presses each way
-BARS = 90  # bars drawn for the sound of a sample
+BARS = 135  # bars drawn for the sound of a sample
 LIST_TEXT = 90  # characters of a line shown in the list of samples
 ACTS = ("open", "play", "prev", "next", "pick", "map", "seek", "order", "more", "through", "list", "rename", "resummarize", "namespeakers")  # buttons of the Speakers rows
 
@@ -110,7 +110,7 @@ class SpeakerController:
             "now": {"text": cur["text"], "at": cur["at"], "clear": cur["clear"], "len": round(cur["end"] - cur["start"], 1)},
             "samples": [{"start": s["start"], "at": s["at"], "clear": s["clear"],
                          "text": s["text"] if len(s["text"]) <= LIST_TEXT else s["text"][:LIST_TEXT - 1].rstrip() + "…"} for s in ordered],
-            "peaks": peaks, "at": round(self.player.elapsed, 2) if self.paused and self.playing == key else None,
+            "peaks": peaks, "at": round(self.player.elapsed, 2) if self.playing == key and (self.paused or self.player.playing) else None,  # where it has got to, so a redraw does not set it back to the start
         }
 
     def _load_sound(self, meeting: Meeting) -> None:

@@ -109,10 +109,13 @@
   .lis .pb.off { opacity: .4; cursor: default; }
   .lis .wv { position: relative; flex: 1; min-width: 0; height: 32px; display: flex; align-items: center; gap: 1px; cursor: pointer; }
   .lis .wv.off { opacity: .4; cursor: default; }
-  .lis .wv i { flex: 1 1 0; width: 0; min-width: 1px; border-radius: 1px; background: rgba(255,255,255,.3); }
-  .lis .wv i.p { background: #64a8ff; }
-  .lis .wv i.x { opacity: .45; }
-  .lis .wv .ph { position: absolute; top: 0; bottom: 0; width: 1.5px; background: #fff; opacity: .0; pointer-events: none; }
+  .lis .wv .bs { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; align-items: center; gap: 1px; }
+  .lis .wv .bs i { flex: 1 1 0; width: 0; min-width: 1px; border-radius: 1px; background: rgba(255,255,255,.3); }
+  .lis .wv .bs.bl i { background: #64a8ff; }
+  .lis .wv .bs i.x { opacity: .45; }
+  .lis .wv.live .bs.bl { transition: clip-path .08s linear; }
+  .lis .wv .ph { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px; background: #fff; opacity: 0; pointer-events: none; }
+  .lis .wv.live .ph { opacity: .95; transition: left .08s linear; }  /* glides between the progress reports */
   .lis .chips { position: relative; display: flex; gap: 12px; justify-content: center; align-items: center; }
   .lis .cp { font-size: 11.5px; padding: 3px 9px; border-radius: 999px; border: 1px solid rgba(255,255,255,.2); color: #dfe6ee; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
   .lis .cp.on { border-color: #64a8ff; color: #9dc0ff; }
@@ -134,7 +137,7 @@
   .lis .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: #fff; transition: left .12s; }
   .lis .sw.on { background: #64a8ff; }
   .lis .sw.on::after { left: 13px; }
-  .lis .lst { max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+  .lis .lst { position: relative; max-height: 150px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
   .lis .rl { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 12px; cursor: pointer; }
   .lis .rl.cur { background: rgba(100,168,255,.18); }
   .lis .rl .t { color: #8d8e98; font-variant-numeric: tabular-nums; flex: none; }

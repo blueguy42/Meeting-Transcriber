@@ -379,7 +379,7 @@ class Popups(unittest.TestCase):
         text = self.evaluate("document.querySelector('.lis').innerText")
         for part in ("Sample 1/3", "Clearest", "Can I add something on the vendor side?", "6.0s · only this voice", "All (3)", "Name…"):
             self.assertIn(part, text)
-        self.assertEqual(self.evaluate("document.querySelectorAll('.lis .wv i').length"), 90)
+        self.assertEqual(self.evaluate("document.querySelectorAll('.lis .wv .bs:first-child i').length"), 135)
         self.assertEqual(self.evaluate("document.querySelectorAll('.lis .map i').length"), 3)
         self.assertEqual(self.evaluate("document.querySelector('.lis .mapl').textContent"), "00:006.0s · only this voice03:20")  # the times of the meeting above the strip
         self.assertEqual(self.evaluate("document.querySelector('.lis .mapn').textContent"), "01:20")  # where this sample starts, under it
@@ -409,6 +409,25 @@ class Popups(unittest.TestCase):
         self.evaluate("document.querySelector('.sph').click()")
         self.assertFalse(self.evaluate("!!document.querySelector('.lis .qm')"))
 
+    def test_the_list_scrolls_to_show_the_current_sample_when_it_changes(self):
+        many = [{"start": 10.0 * k, "at": f"00:{k:02d}", "clear": True, "text": f"Sample line number {k}"} for k in range(40)]
+        block = self.open_block(listOpen=True, count=40, samples=many, pos=0)
+        self.finished_meeting(block)
+        self.evaluate("document.querySelector('.sph').click()")
+        self.assertEqual(self.evaluate("document.querySelector('.lst').scrollTop"), 0)
+        self.finished_meeting(self.open_block(listOpen=True, count=40, samples=many, pos=30))
+        pump(0.3)
+        inside = "(() => { const l = document.querySelector('.lst'), c = l.querySelector('.cur'); return c.offsetTop >= l.scrollTop && c.offsetTop + c.offsetHeight <= l.scrollTop + l.clientHeight; })()"
+        self.assertTrue(self.evaluate(inside))
+        self.assertGreater(self.evaluate("document.querySelector('.lst').scrollTop"), 0)
+
+    def test_the_marker_shows_only_while_the_sample_plays(self):
+        self.finished_meeting(self.open_block())
+        self.evaluate("document.querySelector('.sph').click()")
+        self.assertEqual(self.evaluate("getComputedStyle(document.querySelector('.lis .wv .ph')).opacity"), "0")
+        self.evaluate("window.__prog(1.0, 6.0, 'Others 2')")
+        self.assertEqual(self.evaluate("document.querySelector('.lis .wv').classList.contains('live')"), True)
+
     def test_the_player_buttons_reach_the_app_with_the_person_and_a_value(self):
         self.finished_meeting(self.open_block(listOpen=True))
         self.evaluate("document.querySelector('.sph').click()")
@@ -434,8 +453,23 @@ class Popups(unittest.TestCase):
         self.evaluate("document.querySelector('.sph').click()")
         self.evaluate("window.__prog(3, 6, 'Others 2')")
         self.assertEqual(self.evaluate("document.querySelector('.lis .ab').textContent"), "3.0 / 6.0s · only this voice")
-        played = self.evaluate("document.querySelectorAll('.lis .wv i.p').length")
-        self.assertTrue(42 <= played <= 48)
+        self.assertEqual(self.evaluate("document.querySelector('.lis .wv .bs.bl').style.clipPath"), "inset(0px 50% 0px 0px)")  # cut at the marker, half way
+        self.assertEqual(self.evaluate("document.querySelector('.lis .wv .ph').style.left"), "50%")
+        self.finished_meeting(self.open_block(at=1.5))  # drawn again while it plays: it stays where it has got to
+        pump(0.3)
+        self.assertEqual(self.evaluate("document.querySelector('.lis .wv .ph').style.left"), "25%")
+
+    def test_a_redraw_while_it_plays_keeps_the_marker_where_the_sound_is(self):
+        long = "A fairly long sentence that goes on and on about the vendor contract and the budget. " * 6
+        block = self.open_block()
+        block["now"] = {**block["now"], "text": long}
+        self.finished_meeting(block, canPlay=True)
+        self.evaluate("document.querySelector('.sph').click()")
+        self.evaluate("window.__prog(4.5, 6, 'Others 2')")  # the app has not sent a new spec: only progress reports came in
+        self.evaluate("document.querySelector('.lis .qbox').click()")  # Show More redraws the whole panel
+        pump(0.3)
+        self.assertEqual(self.evaluate("document.querySelector('.lis .wv .ph').style.left"), "75%")
+        self.assertEqual(self.evaluate("document.querySelector('.lis .wv .bs.bl').style.clipPath"), "inset(0px 25% 0px 0px)")
 
     def test_a_deleted_recording_dims_the_player_and_a_single_sample_has_no_navigation(self):
         self.finished_meeting(self.open_block(count=1, samples=self.open_block()["samples"][:1]), canPlay=False)
