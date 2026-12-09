@@ -1,0 +1,94 @@
+"""When Claude Code fails, the message (shown to the user, written to the log and to speakers.json) says why, but never
+carries the meeting content Claude may have printed as its answer."""
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from meeting_transcriber.core import claude_errors
+from meeting_transcriber.meetings.meeting import Meeting
+from meeting_transcriber.settings import config
+from meeting_transcriber.settings.model import Settings
+
+SUMMARY = "# Budget review\n\n- Budi will move the launch to March\n- Salaries are confidential\n" * 5
+
+
+class Failure(unittest.TestCase):
+    def test_stderr_is_the_reason(self):
+        self.assertEqual(claude_errors.failure(1, SUMMARY, "API Error: 529 overloaded\n"), "API Error: 529 overloaded")
+
+    def test_an_answer_on_stdout_is_never_used(self):
+        for out in (SUMMARY, "Budi will move the launch to March.\nSalaries are confidential.", "x" * 300):
+            msg = claude_errors.failure(1, out, "")
+            self.assertEqual(msg, "Claude Code stopped (exit code 1) without saying why.")
+
+    def test_a_short_one_line_error_on_stdout_is_kept(self):
+        self.assertEqual(claude_errors.failure(1, "Invalid API key · Please run /login\n", ""), "Invalid API key · Please run /login")
+
+    def test_an_empty_answer_is_said_so(self):
+        self.assertEqual(claude_errors.failure(0, "  \n", ""), "Claude Code gave an empty answer.")
+
+    def test_an_old_claude_code_is_named_as_too_old(self):
+        for option in ("--tools", "--strict-mcp-config", "--setting-sources"):
+            msg = claude_errors.failure(1, "", f"error: unknown option '{option}'\n")
+            self.assertEqual(msg, f"Claude Code is too old for this app (it does not know {option}). Update Claude Code, then try again.")
+        self.assertEqual(claude_errors.failure(1, "", "error: unknown option '--frobnicate'"), "error: unknown option '--frobnicate'")
+
+    def test_a_long_stderr_is_cut_to_its_last_line(self):
+        self.assertEqual(claude_errors.failure(1, "", "trace line\n" * 40 + "Error: the real reason"), "Error: the real reason")
+
+
+class InTheApp(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        settings = self.tmp / "settings"
+        (settings / "prompts").mkdir(parents=True)
+        (settings / "prompts" / "default.md").write_text("Summarize.\n", encoding="utf-8")
+        p = mock.patch.object(config, "settings_dir", lambda: settings)
+        p.start()
+        self.addCleanup(p.stop)
+        self.meeting = Meeting(self.tmp / "m")
+        self.meeting.folder.mkdir()
+        self.meeting.transcript_file.write_text("# Transcript\n\n[00:00:01.000] Others 1: Hello, I am Budi.\n", encoding="utf-8")
+        claude = self.tmp / "claude"
+        claude.write_text("#!/bin/sh\n", encoding="utf-8")
+        claude.chmod(0o755)
+        self.cfg = Settings(meetings_dir=self.tmp, claude_path=str(claude))
+
+    def failing(self, stdout, stderr="", code=1):
+        return lambda cmd, *a, **k: subprocess.CompletedProcess(cmd, code, stdout, stderr)
+
+    def test_a_failed_summary_does_not_carry_the_summary(self):
+        from meeting_transcriber.summary import summarize
+
+        with mock.patch.object(summarize, "_run_claude", self.failing(SUMMARY)):
+            with self.assertRaises(RuntimeError) as e:
+                summarize.summarize_meeting(self.meeting, self.cfg, "default")
+        self.assertNotIn("Budi", str(e.exception))
+        self.assertIn("exit code 1", str(e.exception))
+
+    def test_a_failed_naming_keeps_names_out_of_the_error_and_out_of_speakers_json(self):
+        from meeting_transcriber.summary import name_speakers
+
+        reply = '{"speakers": [{"label": "Others 1", "name": "Budi Santoso", "evidence": "I am Budi"}]}\n' * 3
+        with mock.patch.object(name_speakers, "_run_claude", self.failing(reply)):
+            with self.assertRaises(RuntimeError) as e:
+                name_speakers.name_speakers(self.meeting, self.cfg)
+        self.assertNotIn("Budi", str(e.exception))
+        written = "".join(p.read_text(encoding="utf-8") for p in self.meeting.folder.rglob("*.json"))
+        self.assertNotIn("Budi Santoso", written)
+
+    def test_the_settings_check_says_claude_code_is_too_old(self):
+        from meeting_transcriber.settings import claude_models
+
+        old = self.tmp / "old-claude"
+        old.write_text("#!/bin/sh\necho \"error: unknown option '--setting-sources'\" >&2\nexit 1\n", encoding="utf-8")
+        old.chmod(0o755)
+        with self.assertRaisesRegex(RuntimeError, "Claude Code is too old for this app"):
+            claude_models.ask(str(old))
+
+
+if __name__ == "__main__":
+    unittest.main()
