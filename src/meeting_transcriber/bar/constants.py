@@ -7,7 +7,7 @@ GAP = 8  # gap between the bar and a popup
 TOAST_ONE_LINE = 52.0  # a one-line toast's card height
 SLIDE_S = 0.18  # the Pause / Cancel bar slides out of, and back into, the toolbar this long
 FADE_S = 0.25  # a toast fades in and out this long
-POPUP_PAD = 14.0  # transparent border around a popup's cards (room for their CSS shadow), see web/popup/base.css
+POPUP_PAD = 14.0  # transparent border around a popup's cards (room for their CSS shadow: keep every shadow within it, or its edge is cut off), see web/popup/base.css
 CLICK_MASK = (1 << 1) | (1 << 3) | (1 << 25)  # left, right, other mouse down
 MOVE_MASK = 1 << 5  # mouse moved
 # NSTrackingMouseEnteredAndExited | MouseMoved | ActiveAlways | InVisibleRect

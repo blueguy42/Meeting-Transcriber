@@ -1,6 +1,6 @@
   /* the Pause / Cancel bar attached to the Stop button */
-  .ctl { display: flex; gap: 2px; padding: 4px 4px 4px 6px; background: #1e1f24; border-radius: 0 16px 16px 0; border-left: 0; box-shadow: 8px 10px 26px rgba(0,0,0,.4); }
-  .ctl.right { flex-direction: row-reverse; padding: 4px 6px 4px 4px; border-radius: 16px 0 0 16px; border-left: 1px solid rgba(255,255,255,.14); border-right: 0; box-shadow: -8px 10px 26px rgba(0,0,0,.4); }
+  .ctl { display: flex; gap: 2px; padding: 4px 4px 4px 6px; background: #1e1f24; border-radius: 0 16px 16px 0; border-left: 0; box-shadow: 4px 4px 10px rgba(0,0,0,.4); }
+  .ctl.right { flex-direction: row-reverse; padding: 4px 6px 4px 4px; border-radius: 16px 0 0 16px; border-left: 1px solid rgba(255,255,255,.14); border-right: 0; box-shadow: -4px 4px 10px rgba(0,0,0,.4); }
   .ctlclip { clip-path: inset(-30px -40px -40px 0); }  /* the bar slides out from behind the toolbar's edge: nothing shows on that side of the card */
   .ctlclip.right { clip-path: inset(-30px 0 -40px -40px); }
   .ctlclip.in .ctl { animation: ctlL .18s cubic-bezier(.2,.8,.2,1); }

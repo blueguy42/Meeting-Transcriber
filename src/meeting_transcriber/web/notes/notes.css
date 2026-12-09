@@ -3,7 +3,7 @@
   /* like popup.html: the card draws its own shadow, this padding leaves room for it (overlay.py allows for it) */
   #wrap { display: inline-block; padding: 14px; }
   .card { position: relative; box-sizing: border-box; width: 320px; padding: 12px 14px; background: #2a2b31; border: 1px solid rgba(255,255,255,.14);
-    border-radius: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+    border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,.4); }
   .head { display: flex; align-items: center; justify-content: space-between; margin: -2px -5px 6px 0; }  /* the close icon's right edge lines up with the text box's */
   .side-right .head { margin-left: 12px; }  /* leaves room for the grip in the top-left corner */
   /* resize grip in the top corner away from the bar; dragging it up and outwards makes the panel bigger */
