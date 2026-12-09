@@ -323,6 +323,17 @@ class Popups(unittest.TestCase):
         self.assertEqual(round(bar.frame().size.width), 64)
         self.assertIsNone(bar._morph)
 
+    def test_a_meeting_title_tip_is_as_wide_as_its_text_whatever_the_tip_before_it_was(self):
+        tip = self.bar.tip
+        tip.show_under((100, 300, "left", 400), "Mute")  # a short tip first: the window is narrow
+        pump(0.4)
+        tip.show_under((100, 300, "left", 400), "Quarterly planning with the finance and legal teams", "Thu, Oct 29, 2026 · 16:20")
+        pump(0.4)
+        out = []
+        tip.surface.web.evaluateJavaScript_completionHandler_("document.querySelector('.tip').getBoundingClientRect().height", lambda r, e: out.append(r))
+        pump(0.25)
+        self.assertLess(out[0], 80)  # two lines of title and one of date, not a tall narrow column
+
     def evaluate(self, js):
         out = []
         self.bar.status.surface.web.evaluateJavaScript_completionHandler_(js, lambda r, e: out.append(r if e is None else str(e)))
