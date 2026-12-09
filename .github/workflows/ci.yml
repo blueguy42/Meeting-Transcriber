@@ -1,0 +1,81 @@
+# Runs the fast test tier, builds the system-audio helper and runs its Swift tests, and scans the dependencies for known
+# vulnerabilities, on a clean Mac (Apple silicon, like the app needs). Then checks the install as a user gets it: the wheel
+# in a fresh environment, and the self-contained app.
+# The window tests (MT_GUI_TESTS=1) need a logged-in session, so they run locally: ./scripts/check.sh --gui
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-15  # Apple silicon: mlx-whisper has no Intel build
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"  # the version constraints-macos.txt was generated with
+          cache: pip
+          cache-dependency-path: constraints-macos.txt
+
+      - name: Install the app with the pinned dependency versions
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -e . -c constraints-macos.txt
+          .venv/bin/python -m pip install pip-audit
+
+      - name: Tests (fast tier)
+        run: .venv/bin/python -m unittest discover -s tests
+
+      - name: The system-audio helper (Swift 6, strict concurrency) and its tests
+        working-directory: native/sck-audio
+        run: |
+          swift build -c release
+          swift test
+
+      - name: Known vulnerabilities in the dependencies
+        run: .venv/bin/python -m pip_audit --skip-editable  # (the app itself is installed editable and is not on PyPI, so it is skipped)
+
+  install:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: constraints-macos.txt
+
+      - name: Build the wheel
+        run: python -m pip wheel --no-deps -w dist .
+
+      - name: Install the wheel in a fresh environment, away from the source, and start the command line
+        run: |
+          python -m venv "$RUNNER_TEMP/clean"
+          "$RUNNER_TEMP/clean/bin/python" -m pip install dist/*.whl -c constraints-macos.txt
+          cd "$RUNNER_TEMP"
+          export HOME="$RUNNER_TEMP/home" && mkdir -p "$HOME"
+          "$RUNNER_TEMP/clean/bin/meeting-transcriber-cli" --help
+          "$RUNNER_TEMP/clean/bin/python" -c "from meeting_transcriber.settings import config; config.ensure_settings(); assert (config.settings_dir() / 'config.toml').is_file(); assert list(config.prompts_dir().glob('*.md'))"
+
+      - name: Build the app and start its Python from a moved copy
+        run: |
+          ./scripts/build_app.sh
+          mkdir -p "$RUNNER_TEMP/moved" && mv MeetingTranscriber.app "$RUNNER_TEMP/moved/"
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/moved/MeetingTranscriber.app/Contents/Resources/venv/bin/python" -c "from meeting_transcriber import platforms; from meeting_transcriber.platforms.macos import helper_path; b = platforms.app_bundle(); h = helper_path(); print(b, h); assert b is not None and h is not None and h.is_relative_to(b); import meeting_transcriber.cli"
+          codesign -v --deep "$RUNNER_TEMP/moved/MeetingTranscriber.app"
