@@ -12,6 +12,7 @@ from PIL import Image
 
 from meeting_transcriber.app import app as app_module
 from meeting_transcriber.app import recording_controller as recording_module
+from meeting_transcriber.core import progress
 from meeting_transcriber.meetings import documents
 from meeting_transcriber.meetings.meeting import Meeting
 from meeting_transcriber.settings import config
@@ -46,7 +47,8 @@ class Wiring(unittest.TestCase):
         self.assertIs(a.recording.docs, a.docs)
         self.assertIs(a.processing.jobs, a.jobs)
         self.assertIs(a.presenter.rec, a.rec)
-        self.assertIs(a.recording.app, a)
+        for part in (a.permissions, a.recording, a.processing, a.speakers, a.presenter):  # each gets what it uses, not the whole app
+            self.assertFalse(any(v is a for v in vars(part).values()), type(part).__name__)
 
     def test_quitting_waits_for_the_bar_to_leave_then_stops_the_recording_and_ends_once(self):
         app, order = self.app, []
@@ -60,6 +62,24 @@ class Wiring(unittest.TestCase):
         done()
         self.assertEqual(order, ["stop"])
         app_module.AppHelper.callLater.assert_called_with(0.4, app._terminate)
+
+    def test_ending_stops_the_workers_in_order_first(self):
+        app, order = self.app, []
+        app.rec = mock.Mock(mic_stuck=False)
+        app.processing.shutdown = lambda timeout: order.append(("processing", timeout))
+        app.docs.shutdown = lambda timeout: order.append(("documents", timeout))
+        with mock.patch("AppKit.NSApp") as nsapp:
+            nsapp.terminate_.side_effect = lambda _: order.append("terminate")
+            app._terminate()
+        self.assertEqual(order, [("processing", 10.0), ("documents", 5.0), "terminate"])
+
+    def test_a_worker_that_fails_to_stop_does_not_keep_the_app_open(self):
+        app = self.app
+        app.rec = mock.Mock(mic_stuck=False)
+        app.processing.shutdown = mock.Mock(side_effect=RuntimeError("stuck"))
+        with mock.patch("AppKit.NSApp") as nsapp, self.assertLogs("meeting_transcriber.app.app", "ERROR"):
+            app._terminate()
+        nsapp.terminate_.assert_called_once()
 
     def test_a_quit_that_fails_brings_the_bar_back(self):
         app = self.app
@@ -75,7 +95,7 @@ class Wiring(unittest.TestCase):
 
     def test_the_bar_asks_whether_to_show_in_captures(self):
         self.assertIs(self.app.presenter.overlay_in_captures(), False)
-        self.app.cfg.overlay_in_captures = True
+        self.app.cfg = self.app.cfg.replace(overlay_in_captures=True)
         self.assertIs(self.app.presenter.overlay_in_captures(), True)
 
     def test_the_bar_state_is_built_from_every_part(self):
@@ -205,6 +225,7 @@ class Wiring(unittest.TestCase):
     def test_a_finished_meeting_in_the_panel_lists_its_speakers(self):
         a, m = self.app, self.make_meeting()
         job = a.jobs.add(m.folder, summarize=False)
+        a.jobs.begin(job)
         a.jobs.finish(job, m.folder, m.transcript_file)
         done = a.presenter.overlay_status()["jobs"][0]
         self.assertEqual([r["label"] for r in done["speakers"]], ["Others 1", "Others 2"])
@@ -214,6 +235,7 @@ class Wiring(unittest.TestCase):
     def test_naming_a_speaker_from_the_panel_asks_for_a_name_and_updates_the_transcript_and_the_rows(self):
         a, m = self.app, self.make_meeting()
         job = a.jobs.add(m.folder, summarize=False)
+        a.jobs.begin(job)
         a.jobs.finish(job, m.folder, m.transcript_file)
         with mock.patch("meeting_transcriber.app.speaker_controller.ask_name", return_value="Rina") as ask, mock.patch("meeting_transcriber.app.speaker_controller.bring_to_front"):
             a.presenter.overlay_status_action("rename", job, "Others 2")
@@ -225,6 +247,7 @@ class Wiring(unittest.TestCase):
     def test_a_name_that_is_refused_asks_again(self):
         a, m = self.app, self.make_meeting()
         job = a.jobs.add(m.folder, summarize=False)
+        a.jobs.begin(job)
         a.jobs.finish(job, m.folder, m.transcript_file)
         with mock.patch("meeting_transcriber.app.speaker_controller.ask_name", side_effect=["Me", "Rina"]) as ask, \
                 mock.patch("meeting_transcriber.app.speaker_controller.alert") as alert, mock.patch("meeting_transcriber.app.speaker_controller.bring_to_front"):
@@ -236,8 +259,10 @@ class Wiring(unittest.TestCase):
     def test_the_summary_is_updated_from_a_stale_panel_through_the_processing_controller(self):
         a, m = self.app, self.make_meeting()
         job = a.jobs.add(m.folder, summarize=False)
+        a.jobs.begin(job)
         a.jobs.finish(job, m.folder, m.transcript_file)
         other = a.jobs.add(m.folder, summarize=False)  # (a button dismisses its tab, so the second action needs its own)
+        a.jobs.begin(other)
         a.jobs.finish(other, m.folder, m.transcript_file)
         with mock.patch.object(a.processing, "run_pipeline") as run:
             a.presenter.overlay_status_action("resummarize", job)
@@ -247,6 +272,7 @@ class Wiring(unittest.TestCase):
     def finished(self):
         a, m = self.app, self.make_meeting()
         job = a.jobs.add(m.folder, summarize=False)
+        a.jobs.begin(job)
         a.jobs.finish(job, m.folder, m.transcript_file)
         return a, m, job
 
@@ -321,6 +347,27 @@ class Wiring(unittest.TestCase):
         self.assertEqual(block()["pos"], 2)
         self.assertEqual(block()["now"]["text"], first)  # (in time order the last line is the long one)
 
+    def test_a_finished_meeting_s_tab_has_the_fields_the_panel_reads(self):
+        from meeting_transcriber.core import ui_contract as c
+
+        a, m, job = self.finished()
+        a.presenter.overlay_status_action("open", job, "Others 1")
+        done = a.presenter.overlay_status()["jobs"][0]
+
+        def conforms(payload, kind):
+            self.assertLessEqual(set(payload), c.keys(kind), kind.__name__)
+            self.assertLessEqual(c.required(kind), set(payload), kind.__name__)
+
+        conforms(done, c.StatusJob)
+        self.assertLessEqual({"speakers", "speakersStale", "speakersChecked", "canPlay", "canName"}, set(done))
+        for row in done["speakers"]:
+            conforms(row, c.SpeakerRow)
+        block = next(r["open"] for r in done["speakers"] if "open" in r)
+        conforms(block, c.OpenSpeaker)
+        conforms(block["now"], c.SpeakerNow)
+        for sample in block["samples"]:
+            conforms(sample, c.SpeakerSample)
+
     def test_earlier_and_later_stretch_the_sample_up_to_three_times_and_just_the_sample_resets_it(self):
         a, m, job = self.finished()
         a.presenter.overlay_status_action("open", job, "Others 1")
@@ -337,14 +384,47 @@ class Wiring(unittest.TestCase):
         a.presenter.overlay_status_action("list", job, "Others 1")
         self.assertEqual((block()["through"], block()["listOpen"]), (True, True))
 
+    def test_processing_reports_are_logged_and_a_problem_is_a_warning(self):
+        a, m = self.app, self.make_meeting()
+        job = a.jobs.add(m.folder, summarize=False)
+        a.jobs.begin(job)
+        with self.assertLogs("meeting_transcriber.app.app", "INFO") as logs:
+            a.jobs.feed(job, progress.SUMMARIZING)
+            a.jobs.feed(job, progress.speakers_failed("no models"))
+            a.jobs.feed(job, progress.event("Audio check: nothing failed here"))  # (words alone do not make a warning)
+        self.assertEqual(logs.output, ["INFO:meeting_transcriber.app.app:Summarizing with Claude…",
+                                       "WARNING:meeting_transcriber.app.app:Speakers were not told apart: no models",
+                                       "INFO:meeting_transcriber.app.app:Audio check: nothing failed here"])
+
+    def test_a_click_made_on_an_older_state_is_not_acted_on(self):
+        a, m = self.app, self.make_meeting()
+        job = a.jobs.add(m.folder, summarize=False)
+        a.jobs.begin(job)  # it started after the panel drew it as waiting
+        with mock.patch.object(a.processing, "cancel_job") as cancel, mock.patch.object(a.presenter, "open_status") as redraw:
+            a.presenter.overlay_status_action("cancel", job, "queued")
+        cancel.assert_not_called()
+        redraw.assert_called_once()
+        self.assertEqual(a.jobs.job(job)["state"], "active")
+
+    def test_cancelling_a_waiting_meeting_that_has_just_started_asks_nothing_and_cancels_nothing(self):
+        a, m = self.app, self.make_meeting()
+        job = a.jobs.add(m.folder, summarize=False)
+        seen = a.jobs.job(job)  # (as the panel showed it: waiting)
+        a.jobs.begin(job)
+        with mock.patch("meeting_transcriber.app.processing_controller.alert") as ask:
+            self.assertFalse(a.processing.cancel_job(job, seen))
+        ask.assert_not_called()
+        self.assertEqual(a.jobs.job(job)["state"], "active")
+
     def paused_while_naming(self, **kind):
         """A job that was paused at the naming step, and what resuming it starts."""
         a, m = self.app, self.make_meeting()
         job = a.jobs.add(m.folder, summarize=kind.get("auto", True), naming=True, transcribe=True)
-        flags = (m, kind.get("summarize_only", False), kind.get("transcribe_only", False), "default", False)
+        self.queued_with = a.cfg.replace(my_label="Saya")  # (the settings when it was queued, not the ones now)
+        flags = (m, self.queued_with, kind.get("summarize_only", False), kind.get("transcribe_only", False), "default", False)
         a.processing.jobargs[job] = flags
         a.jobs.begin(job)
-        a.jobs.feed(job, "Naming speakers…")
+        a.jobs.feed(job, progress.NAMING)
         a.jobs.pause(job)
         self.assertEqual(a.jobs.job(job)["paused_at"], "naming")
         with mock.patch.object(a.processing, "_start_job") as start:
@@ -354,12 +434,14 @@ class Wiring(unittest.TestCase):
     def test_resuming_while_naming_names_the_speakers_and_leaves_the_summary_to_the_setting(self):
         call = self.paused_while_naming()
         self.assertTrue(call.kwargs["from_transcript"])
-        self.assertEqual(call.args[2:4], (False, False))  # not turned into a summary-only job: the setting decides
+        self.assertEqual(call.args[3:5], (False, False))  # not turned into a summary-only job: the setting decides
+        self.assertIs(call.args[2], self.queued_with)  # it carries on with the settings it was queued with
 
     def test_resuming_a_summary_job_paused_while_naming_still_summarizes(self):
         call = self.paused_while_naming(summarize_only=True)
         self.assertTrue(call.kwargs["from_transcript"])
-        self.assertTrue(call.args[2])
+        self.assertTrue(call.args[3])
+        self.assertIs(call.args[2], self.queued_with)
 
     def test_processing_again_after_cancelling_while_naming_does_the_naming(self):
         a, m = self.app, self.make_meeting()

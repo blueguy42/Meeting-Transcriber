@@ -97,7 +97,8 @@ def allow_cursor_in_background() -> bool:
 
     macOS ignores NSCursor.set() from an app that is not active, and these panels never make the app active (so they never
     interrupt a call): the pointing hand worked only until you clicked another window. The window server has a per-app switch
-    for this, "SetsCursorInBackground" (private, but long stable); without it everything else still works, just without the hand."""
+    for this, "SetsCursorInBackground" (private, but long stable; there is no public API for it, so it stays, guarded:
+    without it everything else still works, just without the hand)."""
     try:
         import ctypes
 
@@ -230,6 +231,7 @@ class Surface:
             msg = json.loads(raw)
             msg["op"]
         except Exception:
+            log.warning("Ignored a malformed message from a popup page", exc_info=True)
             return
         try:
             self.on_message(msg)

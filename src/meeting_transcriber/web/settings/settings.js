@@ -16,6 +16,7 @@ $("others_numbering").addEventListener("change", syncLabels);
 const syncOcr = () => { $("documents_ocr").disabled = !$("use_documents").checked; };  // (its tick is kept for when documents are on again)
 $("use_documents").addEventListener("change", syncOcr);
 
+let configErrorShown = false;  // is the status line saying config.toml has an error?
 let state = null;            // last snapshot from the app
 let currentPrompt = null;
 const drafts = {};           // unsaved prompt edits, by name
@@ -249,6 +250,8 @@ function render(snap) {
   showClaude();
   $("restart").hidden = !snap.restart_needed;
   renderPrompts();
+  if (snap.config_error) { say(`${snap.config_error} The settings shown are the defaults. Fix the file, or use Reset to defaults (the file is kept as config.toml.bak).`, "err"); configErrorShown = true; }
+  else if (configErrorShown) { say(""); configErrorShown = false; }  // fixed since: the message goes
 }
 $("save").addEventListener("click", () => run(async () => {
   const snap = await call("save_values", { values: collect() });

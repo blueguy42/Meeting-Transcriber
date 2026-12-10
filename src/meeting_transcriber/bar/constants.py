@@ -1,5 +1,7 @@
 """Sizes, window levels, delays and event masks shared by the floating bar and its popups."""
 
+from ..core.ui_contract import BAR_ACTIONS as OPS  # (the bar's buttons that go to the app; see core/ui_contract.py)
+
 NONACTIVATING_PANEL = 1 << 7
 STATUS_LEVEL = 25  # NSStatusWindowLevel: above normal windows and the Dock
 MARGIN = 24  # gap between the bar and the screen edge
@@ -12,4 +14,3 @@ CLICK_MASK = (1 << 1) | (1 << 3) | (1 << 25)  # left, right, other mouse down
 MOVE_MASK = 1 << 5  # mouse moved
 # NSTrackingMouseEnteredAndExited | MouseMoved | ActiveAlways | InVisibleRect
 TRACK_ALWAYS = 0x01 | 0x02 | 0x04 | 0x80 | 0x200  # (0x04: cursorUpdate)
-OPS = {"toggle", "shot", "notes", "docs_add", "mute_mic", "mute_system", "perm", "quit", "pause", "cancel_rec"}

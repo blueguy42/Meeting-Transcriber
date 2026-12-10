@@ -251,11 +251,13 @@
     return run ? run.id : null;
   }
 
+  const JOB_ACTS = ["pause", "resume", "cancel", "again"];  // these send the state the job was drawn in (app/bar_presenter.py checks it)
+
   function renderStatus(s) {
     const open = openOf(s.jobs);
     const tabs = s.jobs.slice().reverse().map((j) => {
       const t = tabInfo(j), isOpen = j.id === open;
-      const buttons = t.btns.length ? '<div class="ib">' + t.btns.map((b) => '<i class="' + b.cls + '" data-act="' + b.act + '" data-job="' + j.id + '" data-tip="' + esc(b.tip) + '" role="button" aria-label="' + esc(b.tip) + '">' + b.icon + "</i>").join("") + "</div>" : "";
+      const buttons = t.btns.length ? '<div class="ib">' + t.btns.map((b) => '<i class="' + b.cls + '" data-act="' + b.act + '" data-job="' + j.id + '"' + (JOB_ACTS.includes(b.act) ? ' data-arg="' + esc(j.state) + '"' : "") + ' data-tip="' + esc(b.tip) + '" role="button" aria-label="' + esc(b.tip) + '">' + b.icon + "</i>").join("") + "</div>" : "";
       const head = '<div class="th" tabindex="0" role="button" aria-expanded="' + isOpen + '" data-tab="' + j.id + '" data-tip="' + esc(j.name) + '" data-sub="' + esc(j.when || "") + '"><span class="chev">' + (isOpen ? CHEV_O : CHEV_C) + '</span><span class="si">' + t.si + '</span><div class="tt"><b>' + esc(j.name) + '</b><small class="' + t.cls + '">' + esc(t.line) + "</small></div>" + buttons + "</div>";
       let body = "";
       if (isOpen) {

@@ -9,19 +9,29 @@ Settings, so this module also opens the right Settings pane.
 
 import ctypes
 import json
-import subprocess
+import logging
 
+from .. import platforms
+from ..core import fileio
 from ..settings import config
 
-PANES = {
-    "microphone": "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
-    "screen": "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-}
+log = logging.getLogger(__name__)
+
 LABELS = {"microphone": "Microphone", "screen": "Screen & System Audio Recording"}
 
-_cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-_cg.CGPreflightScreenCaptureAccess.restype = ctypes.c_bool
-_cg.CGRequestScreenCaptureAccess.restype = ctypes.c_bool
+_cg_lib = None
+
+
+def _cg():
+    """CoreGraphics, loaded on first use rather than at import: importing this module (as the recorder does) must not need
+    macOS, so the core can be imported and tested anywhere."""
+    global _cg_lib
+    if _cg_lib is None:
+        lib = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        lib.CGPreflightScreenCaptureAccess.restype = ctypes.c_bool
+        lib.CGRequestScreenCaptureAccess.restype = ctypes.c_bool
+        _cg_lib = lib
+    return _cg_lib
 
 
 def mic_status() -> str:
@@ -31,6 +41,7 @@ def mic_status() -> str:
 
         code = int(AV.AVCaptureDevice.authorizationStatusForMediaType_(AV.AVMediaTypeAudio))
     except Exception:
+        log.debug("Could not read the microphone permission", exc_info=True)
         return "unknown"
     return {0: "undetermined", 1: "denied", 2: "denied", 3: "granted"}.get(code, "unknown")
 
@@ -43,12 +54,12 @@ def request_mic(done) -> None:
 
 
 def screen_granted() -> bool:
-    return bool(_cg.CGPreflightScreenCaptureAccess())
+    return bool(_cg().CGPreflightScreenCaptureAccess())
 
 
 def request_screen() -> None:
     """Shows the system prompt the first time (and adds the app to the Settings list); later calls do nothing."""
-    _cg.CGRequestScreenCaptureAccess()
+    _cg().CGRequestScreenCaptureAccess()
 
 
 def missing() -> list[str]:
@@ -62,7 +73,7 @@ def missing() -> list[str]:
 
 
 def open_settings(which: str) -> None:
-    subprocess.run(["open", PANES[which]])
+    platforms.current().desktop.open_privacy_settings(which)
 
 
 # ---- remembering that the welcome step has been shown
@@ -72,12 +83,13 @@ def _state_path():
 
 def welcomed() -> bool:
     try:
-        return bool(json.loads(_state_path().read_text()).get("welcomed"))
+        return bool(json.loads(_state_path().read_text(encoding="utf-8")).get("welcomed"))
     except Exception:
+        log.debug("No first-launch state yet (or it could not be read)", exc_info=True)
         return False
 
 
 def mark_welcomed() -> None:
     path = _state_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"welcomed": True}))
+    fileio.write_json(path, {"welcomed": True})

@@ -4,8 +4,10 @@ take turns, and the panels are rebuilt when the bar is taken out of (or put back
 import base64
 import io
 import json
+import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -15,6 +17,10 @@ from PIL import Image
 
 from meeting_transcriber.bar import Bar
 from meeting_transcriber.settings import config
+
+
+GUI_TIER = unittest.skipUnless(os.environ.get("MT_GUI_TESTS") == "1",
+                               "drives real windows or WebKit views; set MT_GUI_TESTS=1 to run (needs a logged-in Mac)")
 
 
 class Host:
@@ -39,9 +45,20 @@ class Host:
 
 
 def pump(seconds=0.4):
+    """Let the windows run for a fixed time: only where the test looks at a moment *during* an animation."""
     NSRunLoop.mainRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(seconds))
 
 
+def pump_until(condition, timeout=5.0, what="the condition"):
+    """Let the windows run until `condition()` is true (an animation ended, JavaScript answered); fail after `timeout`."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"timed out after {timeout} s waiting for {what}")
+        pump(0.02)
+
+
+@GUI_TIER
 class Popups(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -144,15 +161,14 @@ class Popups(unittest.TestCase):
         self.assertEqual(bar.surface.panel.alphaValue(), 0.0)  # the real bar waits, invisible, where the movement ends
         self.assertTrue(slide.stage.panel.isVisible())
         self.assertEqual(round(bar.frame().size.width), 42)
-        pump(0.9)
+        pump_until(lambda: bar._morph is None, what="the movement to end")
         self.assertIsNone(bar._morph)
         self.assertIsNone(slide.stage)
         self.assertEqual(bar.surface.panel.alphaValue(), 1.0)
         self.assertAlmostEqual(bar.frame().origin.x + bar.frame().size.width, edge, delta=1)  # flush with the edge
         self.assertLess(bar.frame().size.height, full[1])
         bar.set_hidden(False)
-        pump(1.2)
-        self.assertIsNone(bar._morph)
+        pump_until(lambda: bar._morph is None, what="the movement to end")
         self.assertEqual((round(bar.frame().size.width), round(bar.frame().size.height)), full)
         self.assertAlmostEqual(bar.frame().origin.x + bar.frame().size.width, edge - 24, delta=1)  # back at its margin
 
@@ -216,8 +232,7 @@ class Popups(unittest.TestCase):
             self.assertTrue(glide.moving)
             self.assertEqual((bar.side, bar.surface.panel.alphaValue()), ("left", 0.0))
             self.assertNotAlmostEqual(released, v.origin.x + margin, delta=50)
-            pump(0.9)
-            self.assertIsNone(bar._morph)
+            pump_until(lambda: bar._morph is None, what="the movement to end")
             self.assertEqual(bar.surface.panel.alphaValue(), 1.0)
             self.assertAlmostEqual(bar.frame().origin.x, v.origin.x + margin, delta=1)
 
@@ -229,7 +244,7 @@ class Popups(unittest.TestCase):
         pump(0.1)
         bar.set_hidden(True)
         self.assertTrue(glide.done)
-        pump(1.2)
+        pump_until(lambda: bar._morph is None, what="the movement to end")
         self.assertTrue(bar.hidden)
         self.assertIsNone(bar._morph)
         self.assertEqual(round(bar.frame().size.width), 42)
@@ -257,7 +272,7 @@ class Popups(unittest.TestCase):
             pump(0.15)
             bar.set_hidden(not hidden)  # too late to change anything
             self.assertEqual(done, [])
-            pump(0.9)
+            pump_until(lambda: done, what="the bar to leave")
             self.assertEqual(bar.hidden, hidden)  # as you left it: closing up into the tab was not hiding it
             self.assertEqual(done, [True])
             self.assertFalse(bar.visible)
@@ -280,8 +295,7 @@ class Popups(unittest.TestCase):
             bar = self.opening(hidden)
             self.assertEqual(bar.surface.panel.alphaValue(), 0.0)  # not before it can move
             with self.assertNoLogs("meeting_transcriber.bar.morph", "WARNING"):
-                pump(1.5)
-            self.assertIsNone(bar._morph)
+                pump_until(lambda: bar._morph is None, what="the bar to come in")
             self.assertEqual((bar.visible, bar.hidden, round(bar.frame().size.width)), (True, hidden, width))
             self.assertEqual(bar.surface.panel.alphaValue(), 1.0)
             bar.hide()
@@ -289,12 +303,12 @@ class Popups(unittest.TestCase):
     def test_hiding_or_quitting_while_it_comes_in_is_not_lost(self):
         bar = self.opening(False)
         bar.set_hidden(True, animate=False)
-        pump(0.6)
+        pump_until(lambda: bar._morph is None, what="the entrance to end")
         self.assertEqual((bar.hidden, bar._morph, bar.surface.panel.alphaValue()), (True, None, 1.0))
         bar = self.opening(False)
         done = []
         bar.leave(lambda: done.append(True))
-        pump(1.2)
+        pump_until(lambda: done, what="the bar to leave")
         self.assertEqual((done, bar.visible), ([True], False))
 
     def test_with_reduce_motion_the_bar_just_opens(self):
@@ -331,13 +345,13 @@ class Popups(unittest.TestCase):
         pump(0.4)
         out = []
         tip.surface.web.evaluateJavaScript_completionHandler_("document.querySelector('.tip').getBoundingClientRect().height", lambda r, e: out.append(r))
-        pump(0.25)
+        pump_until(lambda: out, what="JavaScript to answer")
         self.assertLess(out[0], 80)  # two lines of title and one of date, not a tall narrow column
 
     def evaluate(self, js):
         out = []
         self.bar.status.surface.web.evaluateJavaScript_completionHandler_(js, lambda r, e: out.append(r if e is None else str(e)))
-        pump(0.25)
+        pump_until(lambda: out, what="JavaScript to answer")
         return out[0] if out else None
 
     def open_block(self, **extra):
@@ -355,6 +369,16 @@ class Popups(unittest.TestCase):
         self.host.status_jobs = [job]
         self.bar.status.open()
         pump(0.3)
+
+    def test_a_job_button_sends_the_state_the_panel_showed(self):
+        steps = [{"key": "transcribe", "label": "Transcribing", "state": "now", "sub": "", "children": []}]
+        self.host.status_jobs = [{"id": 1, "name": "Weekly sync", "state": "active", "stage": "transcribing", "progress": 0.4, "when": "",
+                                  "finished": 0, "mode": "full", "out": None, "folder": "/x", "error": "", "stopping": "", "steps": steps}]
+        self.bar.status.open()
+        pump(0.3)
+        self.evaluate("document.querySelector('[data-act=\"cancel\"][data-job=\"1\"]').click()")
+        pump_until(lambda: ("status", "cancel", 1) in self.host.calls, what="the Cancel click to arrive")
+        self.assertEqual(self.host.status_args[-1], "active")  # (Python ignores it if the job has moved on: see bar_presenter)
 
     def test_a_finished_meeting_lists_its_speakers_and_the_buttons_reach_the_app(self):
         self.finished_meeting()
