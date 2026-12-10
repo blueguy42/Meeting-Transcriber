@@ -99,9 +99,12 @@ and tells you exactly what to install; do that and run it again. Otherwise it ta
 the Dock, then double-click it. A small control bar appears on the edge of your screen.
 
 - The first transcription downloads the speech model (about 3 GB, one time only). Telling people apart downloads two small
-  models (about 35 MB) the first time it is used.
-- The app runs its code from **this project folder**. Keep the folder where it is; if you move it, run `./scripts/build_app.sh`
-  again from the new location.
+  models (about 35 MB) the first time it is used. Every downloaded file is checked against its published checksum
+  before it is used (the two speaker models against the exact versions the app was tuned on).
+- The app is self-contained: it carries its own copy of the code and the packages it needs (about 1.5 GB), so you can move
+  it anywhere and the project folder is only needed to build it again. It does use the Python it was built with (from
+  Homebrew or python.org): keep that installed. If the app cannot start, it says so in a dialog; build it again to repair it.
+- After changing the code, build the app again to use the change in the app (`./scripts/check.sh` reminds you).
 - Rebuilding changes the app's signature, so macOS may ask for permissions again afterwards.
 
 ### Allow two permissions
@@ -598,7 +601,7 @@ needs at least one modifier key, and the global ones must all differ.
 **Reset to defaults…** restores the original settings and keeps your old file as `config.toml.bak`.
 
 Settings are stored in `~/Library/Application Support/MeetingTranscriber/config.toml`. You can edit that file by hand too
-(see [`resources/config.example.toml`](resources/config.example.toml)); the app keeps your comments when it saves. If the file has a typo, you get
+(see [`config.example.toml`](src/meeting_transcriber/resources/config.example.toml)); the app keeps your comments when it saves. If the file has a typo, you get
 a notification and the previous settings stay in effect.
 
 ---
@@ -616,7 +619,10 @@ a notification and the previous settings stay in effect.
 </p>
 
 - **Dialogs and notifications.** The app asks before it does something you can't easily undo, and tells you about results
-  with normal macOS notifications.
+  with normal macOS notifications. The first one makes macOS ask whether Meeting Transcriber may show notifications;
+  you can change that later in System Settings > Notifications. Start the app from Finder, the Dock or `open`: started by
+  running the program inside it directly, macOS refuses its notifications without asking. (Run from a terminal instead of
+  the app, notifications only go to the log.)
 
 <p align="center">
   <img src="docs/screenshots/dialogs.png" alt="The welcome dialog, the quit and restart questions, a refused permission, and notifications" width="900">
@@ -691,12 +697,30 @@ interrupted download used to make transcribing hang), downloads it with progress
 without new bytes. Downloads use plain HTTP (`HF_HUB_DISABLE_XET=1`, set in `meeting_transcriber/log.py`) because they resume reliably.
 
 ### Build and test
-`scripts/build_app.sh` builds the `sck-audio` Swift helper, creates `.venv` and installs the project (`pip install -e .`), compiles a small native
-launcher, assembles `MeetingTranscriber.app`, ad-hoc code-signs it and registers the icon. The app is a thin launcher that
-starts `.venv/bin/python -m meeting_transcriber` from the project folder, so macOS attributes permissions to the app instead of to Terminal
-or a bare Python binary. Logs go to `~/Library/Logs/MeetingTranscriber.log` (every line has a timestamp, level and source; the file rotates to `.log.1` at 5 MB).
+`scripts/build_app.sh` builds the `sck-audio` Swift helper, creates `.venv` and installs the project there for development and
+the command line (`pip install -e .`), compiles a small native launcher, gives the app a Python environment of its own
+(`Contents/Resources/venv`, a normal install of the project with the versions in `constraints-macos.txt`), ad-hoc code-signs
+it and registers the icon. It is not signed with a Developer ID or notarized, on purpose: each person builds the app on their
+own Mac. That is worth doing only once a ready-made app is shared, together with copying Python into the bundle. The app is assembled next to the old one and only replaces it once it is complete. The launcher
+starts `Contents/Resources/venv/bin/python -m meeting_transcriber`, so macOS attributes permissions to the app instead of to
+Terminal or a bare Python binary. Notifications are shown by the launcher too (with `UNUserNotificationCenter`, under the
+app's name and icon): the Python app runs as Python.app, so it hands each one to the launcher as a JSON line on its stdout,
+and everything else written there goes to the log. If that Python is missing or stops while starting, it shows a dialog and writes the reason to
+the log. The app runs the helper in its own bundle. From a checkout the helper built in `native/sck-audio` is used, or the one
+`MT_HELPER` names; the app ignores `MT_HELPER`. The prompts, icon and config template are package data
+(`src/meeting_transcriber/resources/`), so a wheel has them too. Logs go to `~/Library/Logs/MeetingTranscriber.log` (every line has a timestamp, level and source; the file rotates to `.log.1` at 5 MB).
 
-Run the tests with `.venv/bin/python -m unittest discover tests`. (The OCR tests need macOS and skip themselves elsewhere.)
+Run the checks with `./scripts/check.sh`: it makes sure the built app is up to date with the Swift sources (and notes
+when the app still runs older Python code than this folder), runs the tests
+(about 20 seconds, no windows open), runs the `sck-audio` helper's Swift tests (`swift test` in `native/sck-audio`) and scans the installed packages for known vulnerabilities (needs `pip-audit`:
+`.venv/bin/python -m pip install pip-audit`). `./scripts/check.sh --gui` also runs the tests that drive real windows and
+WebKit views (about 2 minutes; windows appear on screen, so leave the Mac alone meanwhile, and unlocked: with the screen
+locked nothing is drawn and they wait). To run only the tests:
+`.venv/bin/python -m unittest discover -s tests` (add `MT_GUI_TESTS=1` for the window tests). The OCR tests need macOS and
+skip themselves elsewhere. GitHub Actions runs the same fast checks on every push to `main` and on pull requests, with the
+dependency versions pinned in `constraints-macos.txt`; it also installs the wheel in a fresh environment and starts the
+command line, and builds the app and starts its Python from a moved copy. Before a release, also go through
+[docs/release-checklist.md](docs/release-checklist.md).
 
 ### How the interface works
 - The app is an `NSApplication` with no Dock icon and no menu bar item. Everything is the **floating bar** (`meeting_transcriber/bar/`):
@@ -744,6 +768,13 @@ Run the tests with `.venv/bin/python -m unittest discover tests`. (The OCR tests
   A watchdog reopens the stream when the default input changes, disappears or stops delivering audio (gap padded with silence).
 - **System audio:** the `sck-audio` helper uses ScreenCaptureKit on the first display (all system audio, excluding the app
   itself) and writes `recordings/system.wav`. It reports the start time of the first buffer so tracks can be aligned.
+  The app and the helper speak a small line protocol (`meeting_transcriber/platforms/helper_protocol.py`, and
+  `native/sck-audio/Sources/SckAudioProtocol` on the Swift side). Version 2 adds two things, and either side still works
+  with a version 1 partner: the helper says `HELLO 2` first, and answers each `MUTE` / `UNMUTE` with `MUTED` / `UNMUTED` once
+  it is applied. A version 2 helper that does not answer within 2 s gets a "mute not confirmed" warning. Commands are written
+  by a thread of their own, so a helper that stops reading cannot hold up the app. What the helper writes to stderr ends up
+  in the log. A helper that does not stop within 8 s is killed, and the header of the `system.wav` it left is repaired from
+  the file's size (`core/wav.py` `repair_header`), so cutting out the pauses keeps the audio.
 - **Screenshots:** the display under the mouse is captured with Quartz at its real pixel resolution at the moment you press the
   button (`meeting_transcriber/recording/screenshot.py`), shown full screen in a borderless window (`AreaSelector`) where you choose the area, and only the
   chosen crop is scaled by `screenshot_scale` and saved as `shots/shot_<seconds>.jpg` (JPEG quality 80); the number is the time
@@ -773,12 +804,18 @@ Run the tests with `.venv/bin/python -m unittest discover tests`. (The OCR tests
   tall as the top of the bar allows; its bottom edge stays level with the notes button and it opens on the screen side of the bar.
 
 ### How transcription works
-Pause and cancel: the worker thread is bound to a `JobControl` (`meeting_transcriber/processing/control.py`). The app's progress callback calls `check()` after every
+Meetings are processed one at a time, in the order they were queued, by one worker thread (`app/processing_controller.py`); a resumed
+meeting goes to the back of the queue. A job's state changes only along a table (`JobState` and `NEXT` in `processing/jobs.py`), and a
+button in the panel sends the state it was drawn for, so a click that comes after the job moved on is not acted on. Quitting pauses the
+meeting being processed (its checkpoint is kept), starts no waiting one, lets the document being read finish, and waits a limited time for each.
+
+Pause and cancel: the worker thread is bound to a `JobControl` (`meeting_transcriber/core/control.py`). The app's progress callback calls `check()` after every
 report, which raises `Stopped("pause" | "cancel")`, so a step stops at its next report. The transcription catches it and saves a
 `transcribe.partial.json` checkpoint in the meeting folder (the results of the finished bursts and the language guess carried between
 bursts, valid only for the same model, language, vocabulary and bursts); the next run skips those bursts, and a finished or cancelled
-transcription deletes it. The Claude call runs with `Popen` in its own process group and is killed on a stop. A stop during the Word
-export is ignored (it finishes), and one asked for during audio compression waits for the next step. Resume runs the job again from the
+transcription deletes it. The Claude call runs with `Popen` in its own process group and is killed on a stop, and so is the Whisper model
+download (`transcription/model_download.py`). Once the Word export has started a stop is refused (it finishes); a stop asked for before
+it wins, and nothing is written. One asked for during audio compression waits for the next step. Resume runs the job again from the
 paused step (a pause during summarizing re-runs only the summary; one during naming the speakers names them and then summarizes only if the job was going to,
 `pipeline.after_transcript`, which *Process again* also uses after a job cancelled there).
 
@@ -799,7 +836,7 @@ decoded in the track's language too and the reading Whisper is surer of is kept:
 If speaker separation is on, the system track is also run through sherpa-onnx (`meeting_transcriber/transcription/diarize.py`). The models run in a process of their
 own (`diarize_worker.py`, at a slightly lower priority): sherpa-onnx holds Python's global lock while it works, which inside the app froze the interface for seconds at a
 time. The audio goes in on its standard input, progress and voiceprints come back as lines of JSON, and Pause or Cancel kills it. It is the third part of the
-*Transcribing* step in the progress panel: `diarize.py` reports progress through helpers in `meeting_transcriber/processing/progress.py`
+*Transcribing* step in the progress panel: `diarize.py` reports progress through helpers in `meeting_transcriber/core/progress.py`
 (`diarizing(percent)`, `MATCHING_VOICES`, `downloading_model(n)`, `speakers_found(...)`), which `meeting_transcriber/processing/jobs.py` turns into the
 "Speakers" line (listed only when `diarize` is on; *Skipped* if the models could not be loaded). Pyannote segmentation cuts
 the track into speech turns, grouped by voice (3D-Speaker embeddings, CPU, ~25× real time). The groups are deliberately too
@@ -905,7 +942,7 @@ All keys of `config.toml` (the Settings window edits the same file in place):
 | `use_documents` | `true` | give Claude the documents added to a meeting |
 | `documents_ocr` | `true` | whether the file chooser's OCR box starts ticked |
 
-Prompts live in `~/Library/Application Support/MeetingTranscriber/prompts/` (copied from `resources/prompts/` on first run).
+Prompts live in `~/Library/Application Support/MeetingTranscriber/prompts/` (copied from the app's built-in `resources/prompts/` on first run).
 
 ### Command line (no app)
 ```bash
@@ -964,23 +1001,25 @@ flowchart TD
 
 Two details to know: `bar` never imports `app`, it only knows the small `BarHost`
 interface in `bar/host.py` (the dotted line), and `transcription` and `summary` report progress and listen for "stop"
-through `processing` (`progress.py`, `control.py`).
+through `core` (`progress.py`: typed progress events; `control.py`: pause and cancel).
 
 | Path | Purpose |
 |---|---|
-| `app/` | the running app. `app.py` owns what the parts share (settings, recorder, jobs, the bar), the hotkeys and quitting, and puts five parts together: `recording_controller.py` (record, pause, mute, screenshots, notes, documents), `processing_controller.py` (summarize / transcribe jobs: queue, pause, resume, cancel), `permission_controller.py` (macOS permission prompts), `speaker_controller.py` (the Speakers rows of a finished meeting: samples, renaming) and `bar_presenter.py` (what the bar shows and what its buttons do) |
-| `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs` (the list; `preview.py` is its Quick Look window, shaped by `shape.py`); `morph.py` animates opening, hiding, showing, the glide after a drag and leaving on quit; `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
-| `meetings/` | `meeting.py` (`Meeting`: the one place that knows what a meeting folder holds and what each file is called), `speakers.py` (the other speakers' names: written into `transcript.md`, samples to listen to), `waveform.py` (the shape of a sample's sound), `speaker_store.py` (`speakers.json` and the conversion of the older files), then what is in it: `notes.py` (`notes.txt`; panel in `web/notes.html`), `documents.py` (copying, the manifest, the background reader), `ocr.py` (Apple Vision), `audio.py` (the recorded tracks and shrinking them after transcribing) |
-| `recording/` | `recorder.py` (mic + system audio, pause, mute), `clock.py` (recording time without pauses), `wavtools.py`, `coreaudio.py`, `device_events.py`, `device_toast.py` and `device_watcher.py` (device changes, the toast wording, and noticing a switch when nothing is recording), `screen.py`, `screenshot.py` (choosing the area), `snap.py` (boxes to snap to), `flash.py` |
-| `transcription/` | `transcribe.py` (the whole flow), `models.py` (`ensure_model`: checks the model is complete, downloads it with progress), `analysis.py` (speech and echo detection), `decoding.py` (Whisper), `checkpoint.py` (resume after pause), `segments.py` (merging, labels, markers), `diarize.py` (telling the other people apart, sherpa-onnx; `diarize_worker.py` is the process its models run in) |
-| `processing/` | `pipeline.py` (the processing flow), `jobs.py` and `progress.py` (progress of the meetings being processed), `estimate.py` (how long each part should take), `control.py` (pausing and cancelling; `Stopped` is raised from the progress reports) |
+| `app/` | the running app. `app.py` owns what the parts share (settings, recorder, jobs, the bar), the hotkeys and quitting, and puts five parts together, handing each only what it uses (no part holds the app itself): `recording_controller.py` (record, pause, mute, screenshots, notes, documents), `processing_controller.py` (summarize / transcribe jobs: queue, pause, resume, cancel), `permission_controller.py` (macOS permission prompts), `speaker_controller.py` (the Speakers rows of a finished meeting: samples, renaming) and `bar_presenter.py` (what the bar shows and what its buttons do); `settings_window.py` is the Settings window (page in `web/settings/`) |
+| `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs` (the list; `preview.py` is its Quick Look window, shaped by `shape.py`); `morph.py` animates opening, hiding, showing, the glide after a drag and leaving on quit (the poses and timing, without AppKit, are `motion.py`); `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
+| `meetings/` | `meeting.py` (`Meeting`: the one place that knows what a meeting folder holds and what each file is called), `speakers.py` (the other speakers' names: written into `transcript.md`, samples to listen to), `waveform.py` (the shape of a sample's sound), `speaker_store.py` (`speakers.json` and the conversion of the older files), then what is in it: `notes.py` (`notes.txt`; panel in `web/notes.html`), `documents.py` (the background reader; the rest of the app reaches the other two through it), `document_store.py` (the manifest, adding and deleting), `document_readers.py` (the text of each kind of file), `ocr.py` (text in pictures, through the platform), `audio.py` (the recorded tracks and shrinking them after transcribing) |
+| `recording/` | `recorder.py` (the recording session: folder, clock, pause, mute, `meta.json`, screenshots), `mic.py` (the microphone track: `mic.wav`, following the default input), `system_audio.py` (the system-audio track: the helper, its output, output device changes), `clock.py` (recording time without pauses), `wavtools.py`, `device_events.py`, `device_toast.py` and `device_watcher.py` (device changes, the toast wording, and noticing a switch when nothing is recording), `screen.py`, `screenshot.py` (choosing the area; its geometry is `selection.py`), `snap.py` (boxes to snap to), `flash.py` |
+| `transcription/` | `transcribe.py` (the whole flow), `models.py` (`ensure_model`: checks the model is complete, downloads it with progress), `analysis.py` (speech and echo detection), `engine.py` (the speech-to-text engine behind an interface: mlx-whisper today; a paused transcription continues only with the same engine and model), `decoding.py` (languages, hallucination filters, the burst loop), `checkpoint.py` (resume after pause), `segments.py` (merging, labels, markers), `diarize.py` (telling the other people apart, sherpa-onnx; `diarize_worker.py` is the process its models run in) |
+| `processing/` | `pipeline.py` (the processing flow), `jobs.py` (the meetings being processed: their states, and what each progress event means for their steps; listeners can subscribe to the events), `estimate.py` (how long each part should take) |
+| `core/` | what every part may use, importing nothing of the app: `progress.py` (the progress events: each carries its text, and whether it may be interrupted or must not be cancelled), `control.py` (pausing and cancelling; `Stopped` is raised from the progress reports), `ui_contract.py` (every message the pages post and the shape of what each page is sent; `tests/test_ui_contract.py` checks the pages against it), `fileio.py` (atomic writes), `throttle.py`, `timestamps.py`, `wav.py`, `paths.py`, `errors.py`, `claude_errors.py` |
+| `platforms/` | what differs per operating system, behind small interfaces (`interfaces.py`): running Claude Code as a process tree and lowering a thread's or process's priority, audio compression, the default audio devices, system-audio capture, opening files and the permission settings, text recognition, PDF pages, the pointer and screen grabs. `current()` picks the implementations once (`macos.py`, with `coreaudio.py`, and `quartz.py` for Vision, PDFKit and Quartz); a system without one says so when it is used. `helper_protocol.py` is the line protocol of the system-audio helper |
 | `summary/` | `summarize.py` (the Claude summary), `name_speakers.py` (Claude names the speakers from the transcript, and checks its answer), `docx_export.py` (Word export) |
-| `settings/` | `model.py` (`Settings`: every setting, typed, with its default; the names are the keys of `config.toml`), `config.py` (reading and writing `config.toml`, and paths), `api.py` (validation and the settings window's operations), `claude_models.py` (asks Claude Code which models it has: its stream-json `initialize` request, the one the Agent SDK uses), `window.py` (the window; page in `web/settings/`) |
+| `settings/` | `model.py` (`Settings`: every setting, typed, with its default; the names are the keys of `config.toml`), `config.py` (reading and writing `config.toml`, and paths), `api.py` (validation and the settings window's operations), `claude_models.py` (asks Claude Code which models it has: its stream-json `initialize` request, the one the Agent SDK uses), `rules.py` (what each setting accepts) |
 | `web/` | the pages shown in the bar's panels and the Settings window. One folder per page (`overlay`, `popup`, `notes`, `settings`): `<name>.html` with its `.css` and `.js` files beside it, in the order the page lists them (`popup` has one pair per popup: `tip`, `toast`, `ctl`, `menu`, `status`, `docs`); `shared/` holds what every page uses; `__init__.py` writes a page's files into its HTML so the web view can load it |
-| `desktop/` | macOS glue: `macos.py` (main thread, dialogs, notifications, Dock), `player.py` (plays a sample of a voice), `hotkeys.py` (global hotkeys), `permissions.py` |
+| `desktop/` | macOS glue: `macos.py` (main thread, dialogs, notifications handed to the launcher, Dock), `player.py` (plays a sample of a voice), `hotkeys.py` (global hotkeys), `permissions.py` |
 | `integrations/mcp_server.py`, `cli.py`, `log.py` | MCP server for Claude Desktop, command line, logging |
-| `native/sck-audio/`, `native/launcher/` | Swift helpers: system-audio capture, app launcher |
-| `resources/` | built-in summary styles (`prompts/`), the app icon (`icons/`), `config.example.toml` |
+| `resources/` | built-in summary styles (`prompts/`), the app icon (`icons/`), `config.example.toml` (package data, read through `core/paths.py`) |
+| `native/sck-audio/`, `native/launcher/` | Swift helpers: system-audio capture, app launcher (outside the package) |
 | `scripts/build_app.sh`, `pyproject.toml` | builds the `.app`; dependencies and the installable package |
 | `docs/screenshots/` | the design mockups used in this README |
 | `tests/` | unit tests |
