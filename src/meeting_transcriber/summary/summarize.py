@@ -1,16 +1,20 @@
 """Summarize a transcript (+ screenshots) by running the Claude Code CLI on your subscription."""
 
-import os
+import logging
 import re
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from ..core import claude_errors, fileio, timestamps
+from .. import platforms
 from ..meetings import documents
 from ..meetings.meeting import Meeting
-from ..meetings.notes import line_count, read_notes, stamp
+from ..meetings.notes import line_count, read_notes
 from ..settings import config
 from ..settings.model import Settings
+
+log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """
 ---
@@ -104,7 +108,7 @@ def documents_block(meeting: Meeting, cfg: Settings) -> str:
     items = []
     for n, d in enumerate(docs, 1):
         items.append(f"{n}. {d['stored']} · {documents.label(d)}" + (f" · {d['detail']}" if d.get("detail") and d["detail"] != documents.label(d) else "") +
-                     f"\n   added at {stamp(d['added_at'])}\n   preview: \"{d.get('preview', '')}\"\n"
+                     f"\n   added at {timestamps.note(d['added_at'])}\n   preview: \"{d.get('preview', '')}\"\n"
                      f"   text: documents/extracted/{d['stored']}.txt")
     return DOCUMENTS_INSTRUCTIONS.format(listing="\n".join(items)).strip() + "\n\n"
 
@@ -128,15 +132,11 @@ def with_document_markers(transcript: str, docs: list[dict]) -> str:
         if m:
             t = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
             while pending and pending[0]["added_at"] <= t:
-                out.append(f"[{_hms(pending[0]['added_at'])}] (document added: documents/{pending.pop(0)['stored']})")
+                out.append(f"[{timestamps.hms(pending[0]['added_at'])}] (document added: documents/{pending.pop(0)['stored']})")
         out.append(line)
     for d in pending:  # added after the last spoken line
-        out.append(f"[{_hms(d['added_at'])}] (document added: documents/{d['stored']})")
+        out.append(f"[{timestamps.hms(d['added_at'])}] (document added: documents/{d['stored']})")
     return "\n".join(out)
-
-
-def _hms(seconds: int) -> str:
-    return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
 
 
 def vocabulary_hint(cfg: Settings) -> str:
@@ -153,6 +153,7 @@ def calendar_hint(meeting: Meeting) -> str:
     try:
         start = datetime.fromisoformat(meeting.read_meta()["started"]).date()
     except Exception:
+        log.debug("No start time in meta.json: no calendar for relative dates", exc_info=True)
         return ""
     days = [start + timedelta(days=i) for i in range(15)]
     lines = [f"{d:%A %Y-%m-%d}" + (" (the meeting day)" if i == 0 else "") for i, d in enumerate(days)]
@@ -161,13 +162,13 @@ def calendar_hint(meeting: Meeting) -> str:
 
 
 def _run_claude(cmd, stdin, cwd, env, timeout: float = 1800):
-    """Run claude, waiting in short steps so a pause or cancel (see control.py) can stop it at once."""
-    import signal
+    """Run claude as a process tree of its own, waiting in short steps so a pause or cancel (see control.py) can stop it
+    at once, it and everything it started."""
     import time
 
-    from ..processing import control
+    from ..core import control
 
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=cwd, env=env, start_new_session=True)
+    proc = platforms.run_isolated(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", cwd=cwd, env=env)
     deadline, first = time.monotonic() + timeout, True
     while True:
         try:
@@ -180,13 +181,11 @@ def _run_claude(cmd, stdin, cwd, env, timeout: float = 1800):
                 if time.monotonic() > deadline:
                     raise subprocess.TimeoutExpired(cmd, timeout)
             except BaseException:
-                try:
-                    os.killpg(proc.pid, signal.SIGTERM)  # claude and anything it started
-                except OSError:
-                    pass
+                platforms.current().processes.terminate_tree(proc)  # claude and anything it started
                 try:
                     proc.communicate(timeout=5)
                 except Exception:
+                    log.debug("Claude did not exit after it was stopped; killing it", exc_info=True)
                     proc.kill()
                 raise
 
@@ -196,22 +195,26 @@ def summarize_meeting(meeting: Meeting, cfg: Settings, prompt_name: str | None =
     if not claude:
         raise RuntimeError("No summary: Claude Code was not found on this Mac. The transcript is saved. Install Claude Code and sign in, or set its location in Settings → Summaries, then summarize again from the processing panel.")
     prompt_name = prompt_name or cfg.default_prompt
-    template = (config.prompts_dir() / f"{prompt_name}.md").read_text()
+    template = (config.prompts_dir() / f"{prompt_name}.md").read_text(encoding="utf-8")
     docs = usable_documents(meeting, cfg)
-    transcript = with_document_markers(meeting.transcript_file.read_text(), docs)
+    transcript = with_document_markers(meeting.transcript_file.read_text(encoding="utf-8"), docs)
     stdin = template + "\n" + INSTRUCTIONS + vocabulary_hint(cfg) + calendar_hint(meeting) + notes_block(meeting, cfg) + documents_block(meeting, cfg) + transcript
 
     # Read is scoped to ./shots (and the text read from the documents you added) so injected text in a transcript,
     # screenshot or document cannot read other files.
     allowed = "Read(./shots/*)" + (",Read(./documents/extracted/*)" if docs else "")
-    cmd = [claude, "-p", "--allowedTools", allowed]
+    # Only the Read tool exists for this run and no MCP server is loaded: your own Claude Code settings still apply in -p mode, so
+    # without this a sentence planted in a meeting could use any tool or connector you have allowed for your own work.
+    # --setting-sources user: a CLAUDE.md or .claude/ settings in or above the meetings folder (project and local sources)
+    # are not read; nothing planted there can instruct the summary. Your own user settings and sign-in still apply.
+    cmd = [claude, "-p", "--allowedTools", allowed, "--tools", "Read", "--strict-mcp-config", "--setting-sources", "user"]
     if cfg.claude_model:
         cmd += ["--model", cfg.claude_model]
-    env = {**os.environ, "PATH": os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin"}
+    env = platforms.tool_env()
     r = _run_claude(cmd, stdin, meeting.folder, env)
     if r.returncode != 0 or not r.stdout.strip():
-        raise RuntimeError(f"claude failed ({r.returncode}): {r.stderr.strip() or r.stdout.strip()}")
+        raise RuntimeError(f"claude failed ({r.returncode}): {claude_errors.failure(r.returncode, r.stdout, r.stderr)}")
     text = re.sub(r"\A\s*```(?:markdown|md)?\s*\n(.*)\n```\s*\Z", r"\1", r.stdout, flags=re.S)
     out = meeting.summary_file(prompt_name)
-    out.write_text(text)
+    fileio.write_text(out, text)  # (a summary cut short by a crash would look finished)
     return out

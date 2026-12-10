@@ -19,6 +19,19 @@ class Layout(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             m.create()  # a folder that exists is never reused
 
+    def test_only_you_can_open_a_new_meeting_whatever_the_umask(self):
+        import os
+        import stat
+
+        for umask in (0o022, 0o000):
+            old = os.umask(umask)
+            try:
+                m = self.meeting()
+                m.create()
+            finally:
+                os.umask(old)
+            self.assertEqual(stat.S_IMODE(m.folder.stat().st_mode), 0o700, oct(umask))
+
     def test_older_meetings_keep_the_audio_and_transcript_where_they_were(self):
         m = self.meeting()
         m.folder.mkdir(parents=True)

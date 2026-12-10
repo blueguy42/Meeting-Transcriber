@@ -26,6 +26,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from ..core import fileio
 from . import numbering
 from .meeting import Meeting
 
@@ -138,7 +139,7 @@ def runs(pairs: list[tuple[str, str]], label: str, style: str = numbering.DEFAUL
 # ---- reading and writing
 def _json(path: Path):
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
@@ -156,9 +157,7 @@ def _write(path: Path, doc: dict) -> None:
         parts.append(f'"{key}":[\n{body}\n]' if body else f'"{key}":[]')
     if doc.get("summary_stale"):
         parts.append('"summary_stale":true')
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text("{" + ",\n".join(parts) + "}\n")
-    os.replace(tmp, path)
+    fileio.write_text(path, "{" + ",\n".join(parts) + "}\n")
 
 
 def read(meeting: Meeting) -> dict | None:

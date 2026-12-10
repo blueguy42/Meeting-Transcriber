@@ -409,7 +409,7 @@ class ResumingAfterNaming(unittest.TestCase):
                 mock.patch.object(pipeline, "name_speakers") as ask, \
                 mock.patch.object(pipeline, "summarize_meeting", return_value=self.m.folder / "summary-default.md") as summary, \
                 mock.patch.object(pipeline, "finish", return_value=(self.m, self.m.folder / "summary.docx")):
-            result = pipeline.after_transcript(self.m, cfg, "default", self.said.append, summarize)
+            result = pipeline.after_transcript(self.m, cfg, "default", lambda report: self.said.append(str(report)), summarize)
         return result, ask, summary
 
     def test_the_speakers_are_named_and_then_the_summary_is_written(self):
@@ -454,7 +454,7 @@ class PipelineStep(unittest.TestCase):
     def test_a_failure_of_naming_never_fails_the_meeting(self):
         with mock.patch.object(pipeline.config, "find_claude", return_value="/bin/claude"), \
                 mock.patch.object(pipeline, "name_speakers", side_effect=RuntimeError("offline")):
-            pipeline.name_the_speakers(self.m, self.cfg, self.said.append)
+            pipeline.name_the_speakers(self.m, self.cfg, lambda report: self.said.append(str(report)))
         self.assertEqual(self.said[0], "Naming speakers…")
         self.assertTrue(self.said[1].startswith("Speaker names skipped: offline"))
         self.assertEqual(self.m.transcript_file.read_text(), TRANSCRIPT)
@@ -462,17 +462,17 @@ class PipelineStep(unittest.TestCase):
     def test_it_is_skipped_when_off_or_without_claude_or_without_speaker_separation(self):
         for cfg, claude in ((self.cfg.replace(name_speakers=False), "/bin/claude"), (self.cfg.replace(diarize=False), "/bin/claude"), (self.cfg, None)):
             with mock.patch.object(pipeline.config, "find_claude", return_value=claude), mock.patch.object(pipeline, "name_speakers") as ask:
-                pipeline.name_the_speakers(self.m, cfg, self.said.append)
+                pipeline.name_the_speakers(self.m, cfg, lambda report: self.said.append(str(report)))
             ask.assert_not_called()
         self.assertEqual(self.said, [])
 
     def test_a_pause_while_claude_is_working_goes_up(self):
-        from meeting_transcriber.processing.control import Stopped
+        from meeting_transcriber.core.control import Stopped
 
         with mock.patch.object(pipeline.config, "find_claude", return_value="/bin/claude"), \
                 mock.patch.object(pipeline, "name_speakers", side_effect=Stopped("pause")):
             with self.assertRaises(Stopped):
-                pipeline.name_the_speakers(self.m, self.cfg, self.said.append)
+                pipeline.name_the_speakers(self.m, self.cfg, lambda report: self.said.append(str(report)))
 
 
 if __name__ == "__main__":

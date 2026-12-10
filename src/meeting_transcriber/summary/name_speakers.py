@@ -7,9 +7,10 @@ same name (unless Claude says they are one person), and the label of the user's 
 
 import json
 import logging
-import os
 import re
 
+from .. import platforms
+from ..core import claude_errors, timestamps
 from ..meetings import speakers
 from ..meetings.meeting import Meeting
 from ..settings import config
@@ -87,7 +88,7 @@ def judge(reply: str, meeting: Meeting, cfg: Settings) -> tuple[dict[str, dict],
         for text in offered:
             ev = _norm(text)
             at = next((t for t, line in text_by_line if len(ev) >= 8 and ev in line), None)
-            proof.append([text[:200], None if at is None else f"{int(at) // 60:02d}:{int(at) % 60:02d}"])
+            proof.append([text[:200], None if at is None else timestamps.minutes(at)])
         proposal = {**speakers.who(meeting, cfg, label), "name": name[:60], "proof": proof}
         proposals.append(proposal)
         try:
@@ -168,14 +169,16 @@ def name_speakers(meeting: Meeting, cfg: Settings) -> dict[str, dict]:
     if not labels:
         return {}
     one, two, four = (speakers.raw_label(meeting, cfg, n) for n in (1, 2, 4))  # as this transcript writes them
-    stdin = PROMPT.format(mine=cfg.my_label, one=one, two=two, four=four) + _context(meeting, cfg) + "Transcript:\n" + meeting.transcript_file.read_text()
-    cmd = [claude, "-p"]  # text in, text out: no tool is allowed, so nothing in the transcript can make it read or run anything
+    stdin = PROMPT.format(mine=cfg.my_label, one=one, two=two, four=four) + _context(meeting, cfg) + "Transcript:\n" + meeting.transcript_file.read_text(encoding="utf-8")
+    # text in, text out: no tool exists for this run and no MCP server is loaded (your own Claude Code settings still apply in -p mode),
+    # so nothing in the transcript can make it read, run or send anything
+    cmd = [claude, "-p", "--tools", "", "--strict-mcp-config", "--setting-sources", "user"]  # (no CLAUDE.md from the folders)
     if cfg.claude_model:
         cmd += ["--model", cfg.claude_model]
-    env = {**os.environ, "PATH": os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin"}
+    env = platforms.tool_env()
     r = _run_claude(cmd, stdin, meeting.folder, env, timeout=600)
     if r.returncode != 0 or not r.stdout.strip():
-        error = (r.stderr.strip() or r.stdout.strip())[:500]
+        error = claude_errors.failure(r.returncode, r.stdout, r.stderr)
         speakers.note_failure(meeting, cfg, r.returncode, error)
         raise RuntimeError(f"claude failed ({r.returncode}): {error[:120]}")
     named, proposals = judge(r.stdout, meeting, cfg)
