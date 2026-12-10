@@ -16,7 +16,9 @@
 import AVFoundation
 import CoreMedia
 import Foundation
-import ScreenCaptureKit
+// SDKs before macOS 26 do not mark ScreenCaptureKit's classes Sendable, which Swift 6 rejects as errors. Only the actor
+// below holds them, so those checks are warnings there.
+@preconcurrency import ScreenCaptureKit
 import SckAudioProtocol
 
 setvbuf(stdout, nil, _IOLBF, 0)
