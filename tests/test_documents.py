@@ -1,10 +1,13 @@
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
 from meeting_transcriber.meetings import documents, ocr
 from meeting_transcriber.meetings.meeting import Meeting
 from meeting_transcriber.settings.model import Settings
+import shutil
+from unittest import mock
 
 TEXT_LINES = ["Rapat Evaluasi Anggaran Kuartal IV 2026", "Pagu anggaran ditetapkan Rp 120.000.000, bukan Rp 150.000.000.",
               "Penanggung jawab daftar vendor: Dina, tenggat Jumat 24 Oktober 2026."]
@@ -148,9 +151,6 @@ class Strips(unittest.TestCase):
         self.assertEqual(ocr.new_lines(["Ringkasan Rapat", "Agenda: anggaran", "Total Rp 5"], "Ringkasan Rapat\nAgenda: anggaran"), ["Total Rp 5"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class Summary(unittest.TestCase):
     def test_list_and_markers(self):
@@ -181,3 +181,144 @@ class Summary(unittest.TestCase):
             marked = with_document_markers("# Transcript\n[00:00:10] Me: hi\n[00:01:30] Others: ok\n", docs)
             self.assertEqual(marked.split("\n")[2], "[00:01:05] (document added: documents/b.txt)")
             self.assertEqual(with_document_markers("[00:00:10] Me: hi", docs).split("\n")[-1], "[00:01:05] (document added: documents/b.txt)")
+
+
+REPEAT = 50  # a race fix must hold every time, not once
+
+
+class DocumentDeletedWhileCopying(unittest.TestCase):
+    """deleting a document while it was still being copied into the meeting folder left the half-copied
+    `<name>.part` behind (the copy finished, the worker saw the delete and stopped, and nothing removed the part file)."""
+
+    def test_no_part_file_is_left(self):
+        for _ in range(REPEAT):
+            with tempfile.TemporaryDirectory() as t:
+                t = Path(t)
+                src = t / "slides.txt"
+                src.write_text("Agenda\n" * 1000, encoding="utf-8")
+                meeting = Meeting(t / "meeting")
+                new, _ = documents.add(meeting, [src], 0, False)
+                real_copy = shutil.copyfile
+
+                def copy_then_user_deletes(a, b, *args, **kw):
+                    out = real_copy(a, b, *args, **kw)
+                    self.assertTrue(documents.delete(meeting, new[0]["id"]))  # the user deletes it at this very moment
+                    return out
+
+                with mock.patch.object(documents.shutil, "copyfile", copy_then_user_deletes):
+                    documents.process(meeting, new[0])
+                left = sorted(p.name for p in meeting.documents_dir.rglob("*") if p.is_file() and p.name != "documents.json")
+                self.assertEqual(left, [])
+                self.assertEqual(documents.load(meeting), [])
+
+    def test_a_failed_copy_leaves_no_part_file(self):
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            src = t / "a.txt"
+            src.write_text("x\n", encoding="utf-8")
+            meeting = Meeting(t / "meeting")
+            new, _ = documents.add(meeting, [src], 0, False)
+
+            def copy_then_fail(a, b, *args, **kw):
+                Path(b).write_bytes(b"half")
+                raise OSError(28, "No space left on device")
+
+            with mock.patch.object(documents.shutil, "copyfile", copy_then_fail):
+                documents.process(meeting, new[0])
+            self.assertEqual([p.name for p in meeting.documents_dir.glob("*.part")], [])
+
+
+class NothingIsRememberedForever(unittest.TestCase):
+    """A deleted document's id is kept only while a reader may still be at work on it."""
+
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp())
+        self.src = self.t / "notes.txt"
+        self.src.write_text("Agenda\n", encoding="utf-8")
+        self.meeting = Meeting(self.t / "meeting")
+
+    def test_deleting_a_document_no_reader_has_leaves_nothing_behind(self):
+        new, _ = documents.add(self.meeting, [self.src], 0, False)  # queued, as one left over from a crash
+        self.assertTrue(documents.delete(self.meeting, new[0]["id"]))
+        documents.cancel_all(self.meeting)
+        self.assertNotIn(new[0]["id"], documents._cancelled)
+
+    def test_deleting_while_it_is_read_stops_the_reader_and_then_forgets_the_id(self):
+        new, _ = documents.add(self.meeting, [self.src], 0, False)
+        real_copy = shutil.copyfile
+        seen = []
+
+        def copy_then_delete(a, b, *args, **kw):
+            out = real_copy(a, b, *args, **kw)
+            documents.delete(self.meeting, new[0]["id"])
+            seen.append(new[0]["id"] in documents._cancelled)  # the reader has it: it must stop
+            return out
+
+        with mock.patch.object(documents.shutil, "copyfile", copy_then_delete):
+            documents.process(self.meeting, new[0])
+        self.assertEqual(seen, [True])
+        self.assertNotIn(new[0]["id"], documents._cancelled)
+        self.assertNotIn(new[0]["id"], documents._active)
+
+    def test_quitting_finishes_the_document_being_read_and_starts_no_other(self):
+        worker = documents.DocumentWorker()
+        gate, started = threading.Event(), threading.Event()
+        second = self.t / "more.txt"
+        second.write_text("More\n", encoding="utf-8")
+        first, _ = documents.add(self.meeting, [self.src], 0, False)
+        waiting, _ = documents.add(self.meeting, [second], 1, False)
+        real, read = documents.process, []
+
+        def slow(meeting, doc, on_change=lambda: None):
+            read.append(doc["id"])
+            if doc["id"] == first[0]["id"]:
+                started.set()
+                gate.wait(5)
+            real(meeting, doc, on_change)
+
+        with mock.patch.object(documents, "process", slow):
+            worker.submit(self.meeting, first + waiting)
+            self.assertTrue(started.wait(5))
+            threading.Timer(0.2, gate.set).start()
+            self.assertTrue(worker.shutdown(timeout=5))
+        self.assertEqual(read, [first[0]["id"]])
+        status = {d["id"]: d["status"] for d in documents.load(self.meeting)}
+        self.assertEqual(status[first[0]["id"]], "ready")
+        self.assertEqual(status[waiting[0]["id"]], "queued")  # (left as it is, files and all)
+        with documents._lock:
+            documents._active.discard(waiting[0]["id"])
+
+    def test_quitting_an_idle_reader_is_immediate(self):
+        worker = documents.DocumentWorker()
+        self.assertTrue(worker.shutdown(timeout=2))
+
+    def test_a_document_waiting_for_the_worker_is_stopped_when_deleted_and_then_forgotten(self):
+        worker = documents.DocumentWorker()
+        gate = threading.Event()
+        second = self.t / "more.txt"
+        second.write_text("More\n", encoding="utf-8")
+        first, _ = documents.add(self.meeting, [self.src], 0, False)
+        waiting, _ = documents.add(self.meeting, [second], 1, False)
+        real = documents.process
+
+        def slow(meeting, doc, on_change=lambda: None):
+            if doc["id"] == first[0]["id"]:
+                gate.wait(5)
+            real(meeting, doc, on_change)
+
+        with mock.patch.object(documents, "process", slow):
+            worker.submit(self.meeting, first + waiting)
+            documents.delete(self.meeting, waiting[0]["id"])
+            self.assertIn(waiting[0]["id"], documents._cancelled)
+            gate.set()
+            for _ in range(250):
+                if worker.pending() == 0:
+                    break
+                threading.Event().wait(0.02)
+        self.assertEqual(worker.pending(), 0)
+        self.assertFalse({first[0]["id"], waiting[0]["id"]} & (documents._cancelled | documents._active))
+        self.assertEqual([d["status"] for d in documents.load(self.meeting)], ["ready"])
+
+
+if __name__ == "__main__":
+    unittest.main()
