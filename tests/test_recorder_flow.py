@@ -8,7 +8,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from meeting_transcriber.recording import Recorder, recorder
+from meeting_transcriber.recording import Recorder, mic
+from meeting_transcriber.recording.mic import MicCapture
+from meeting_transcriber.recording.system_audio import SystemAudioTrack
 from meeting_transcriber.settings.model import Settings
 
 
@@ -112,7 +114,7 @@ class MetaWhileRecording(unittest.TestCase):
         r = self.recorder()
         meeting = r.start()
         r.cancel()
-        time.sleep(0.8)
+        self.assertIsNone(r._meta_thread)  # the saver was stopped and joined before the folder went, so it cannot recreate it
         self.assertFalse(meeting.folder.exists())
 
 
@@ -123,30 +125,29 @@ class Threads(unittest.TestCase):
         return Recorder(Settings(meetings_dir=Path(tempfile.mkdtemp())), on_warning=lambda m: warnings.append(m))
 
     def test_the_helper_reader_notes_when_system_audio_started_and_passes_errors_on(self):
-        from types import SimpleNamespace
-
         global warnings
         warnings = []
         r = self.recorder()
-        r._proc = SimpleNamespace(stdout=iter(["FIRST 1234.5\n", "ERROR no permission\n"]))
-        r._read_helper()
+        token = r.system._current = object()  # (the recording the reader belongs to)
+        r.system._read(SimpleNamespace(stdout=iter(["HELLO 2\n", "FIRST 1234.5\n", "ERROR no permission\n"]), observe=lambda e: None), token)
         self.assertEqual(r.sys_first, 1234.5)
         self.assertTrue(r._meta_dirty.is_set())  # the saver is told
         self.assertIn("no permission", warnings[0])
 
     def test_the_writer_loop_writes_what_it_is_given_until_told_to_stop(self):
-        r = self.recorder()
+        m = self.recorder().mic
         written = []
-        r._wav = SimpleNamespace_writer = type("W", (), {"writeframes": lambda s, c: written.append(c)})()
-        r._q.put(b"ab")
-        r._q.put(b"cd")
-        r._q.put(None)
-        r._write_loop()
+        m._wav = type("W", (), {"writeframes": lambda s, c: written.append(c)})()
+        m._q.put(b"ab")
+        m._q.put(b"cd")
+        m._q.put(None)
+        m._write_loop()
         self.assertEqual(written, [b"ab", b"cd"])
 
     def test_every_loop_the_recorder_starts_exists(self):
-        for name in ("_read_helper", "_write_loop", "_watch_mic", "_watch_output", "_meta_loop"):
-            self.assertTrue(callable(getattr(Recorder, name)), name)
+        for owner, name in ((SystemAudioTrack, "_read"), (MicCapture, "_write_loop"), (MicCapture, "_watch"),
+                            (SystemAudioTrack, "_watch_output"), (Recorder, "_meta_loop")):
+            self.assertTrue(callable(getattr(owner, name)), name)
 
 
 class StuckMicrophone(unittest.TestCase):
@@ -158,14 +159,14 @@ class StuckMicrophone(unittest.TestCase):
         r = Recorder(Settings(meetings_dir=Path(tempfile.mkdtemp())), on_warning=said.append)
         r._start_capture = lambda m: None
         meeting = r.start()
-        r._stream = SimpleNamespace(stop=release.wait, close=lambda: None)
-        with mock.patch.object(recorder, "MIC_CLOSE_TIMEOUT", 0.2):
+        r.mic._stream = SimpleNamespace(stop=release.wait, close=lambda: None)
+        with mock.patch.object(mic, "MIC_CLOSE_TIMEOUT", 0.2):
             began = time.time()
             r.cancel()
         self.assertLess(time.time() - began, 3)
         self.assertFalse(meeting.folder.exists())  # still thrown away
         self.assertTrue(r.mic_stuck)
-        self.assertEqual(said, [recorder.MIC_STUCK])
+        self.assertEqual(said, [mic.MIC_STUCK])
         with self.assertRaisesRegex(RuntimeError, "open it again"):
             r.start()
         self.assertFalse(r.recording)
@@ -173,10 +174,10 @@ class StuckMicrophone(unittest.TestCase):
     def test_a_stream_that_closes_normally_leaves_no_mark(self):
         done = []
         r = Recorder(Settings(meetings_dir=Path(tempfile.mkdtemp())), on_warning=done.append)
-        r._stream = SimpleNamespace(stop=lambda: done.append("stop"), close=lambda: done.append("close"))
-        r._drop_mic()
+        r.mic._stream = SimpleNamespace(stop=lambda: done.append("stop"), close=lambda: done.append("close"))
+        r.mic._drop()
         self.assertEqual(done, ["stop", "close"])
-        self.assertIsNone(r._stream)
+        self.assertIsNone(r.mic._stream)
         self.assertFalse(r.mic_stuck)
 
 

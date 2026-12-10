@@ -120,7 +120,7 @@ class StopMeta(unittest.TestCase):
         (d / RECORDINGS).mkdir(parents=True)
         r = Recorder(Settings(meetings_dir=root))
         r.meeting, r._close, r.warn = Meeting(d), (lambda: None), print
-        r._mic_events, r._system_events, r._mic_start_device, r._system_start_device = [], [], "M", "S"
+        r.mic.start_device, r.system.start_device = "M", "S"
         r._mute_start, r._mute_spans = {"mic": None, "system": None}, {"mic": [], "system": []}
         now = _t.time()
         r.clock = RecordingClock(now - 300)
@@ -142,7 +142,7 @@ class StopMeta(unittest.TestCase):
         (d / RECORDINGS).mkdir(parents=True)
         r = Recorder(Settings(meetings_dir=root))
         r.meeting, r._close, r.warn = Meeting(d), (lambda: None), print
-        r._mic_events, r._system_events, r._mic_start_device, r._system_start_device = [], [], None, None
+        r.mic.start_device = r.system.start_device = None
         r._mute_start, r._mute_spans = {"mic": None, "system": None}, {"mic": [], "system": []}
         now = _t.time()
         r.clock = RecordingClock(now - 100)

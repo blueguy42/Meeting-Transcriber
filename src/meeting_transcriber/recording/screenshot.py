@@ -7,6 +7,8 @@ adjusted but no other box chosen unless you cancel. Or drag any area. Return wit
 frame at its bottom right: ✕ cancels and ✓ takes the screenshot. Return and Esc do the same, and ⌘A selects the whole screen. This module only does the choosing (AppKit, main thread); recording/recorder.py saves the picture.
 """
 
+import logging
+
 import AppKit
 import objc
 from AppKit import (
@@ -31,20 +33,14 @@ from AppKit import (
     NSWorkspace,
 )
 
-BUTTON = 28.0  # size of the ✕ and ✓ buttons (rounded squares in a dark box)
-GAP = 7.0
-INSET = 8.0
-HANDLE = 9.0
-EDGE = 14.0  # how close to an edge line the pointer grabs it (inside or outside the line)
-CORNER_HIT = 20.0
-HINT_TOP = 52.0  # the top hint sits below the camera notch / menu bar
-MIN_SIDE = 6.0  # a drag shorter than this is a click, not an area
-INSIDE_MIN = (100.0, 50.0)  # smaller areas have no room for the buttons inside: they sit just outside
+from .selection import (  # noqa: F401  (also read from here)
+    BUTTON, CORNER_HIT, EDGE, GAP, HANDLE, HANDLES, HINT_TOP, INSET, INSIDE_MIN, MIN_SIDE, button_rects, handle_point, hit, inside,
+    normalized, to_pixels)
+
+log = logging.getLogger(__name__)
+
 LEVEL = 1500  # above the bar and its popups (25 and 26) and the Settings window
 TRACK = 0x01 | 0x02 | 0x80 | 0x200  # entered/exited, mouse moved, active always, in visible rect
-
-# resize handles: name -> (x factor, y factor) along the rectangle
-HANDLES = {"nw": (0, 0), "n": (.5, 0), "ne": (1, 0), "w": (0, .5), "e": (1, .5), "sw": (0, 1), "s": (.5, 1), "se": (1, 1)}
 
 FRAME_POSITIONS = {
     "n": AppKit.NSCursorFrameResizePositionTop, "s": AppKit.NSCursorFrameResizePositionBottom,
@@ -68,43 +64,6 @@ def freeze(screen):
     import Quartz
 
     return Quartz.CGDisplayCreateImage(int(screen.deviceDescription()["NSScreenNumber"]))
-
-
-def button_rects(sel, bounds) -> tuple:
-    """-> (cancel rect, add rect, "inside" | "below" | "above") for the finished selection (top-left origin, in points).
-    Inside the frame at its bottom right when it is big enough; otherwise just outside it, below or above."""
-    x, y, w, h = sel
-    total = BUTTON * 2 + GAP
-    if w >= INSIDE_MIN[0] and h >= INSIDE_MIN[1]:
-        left, top, where = x + w - INSET - total, y + h - INSET - BUTTON, "inside"
-    else:
-        where = "below"
-        top = y + h + INSET
-        if top + BUTTON > bounds[1] - 4:
-            where, top = "above", y - INSET - BUTTON
-        left = x + w - total
-    left = min(max(left, 4.0), bounds[0] - total - 4.0)
-    top = min(max(top, 4.0), bounds[1] - BUTTON - 4.0)
-    return (left, top, BUTTON, BUTTON), (left + BUTTON + GAP, top, BUTTON, BUTTON), where
-
-
-def normalized(x0, y0, x1, y1, bounds):
-    """A rectangle (x, y, w, h) between two corners, kept inside the screen."""
-    x0, x1 = sorted((min(max(x0, 0.0), bounds[0]), min(max(x1, 0.0), bounds[0])))
-    y0, y1 = sorted((min(max(y0, 0.0), bounds[1]), min(max(y1, 0.0), bounds[1])))
-    return (x0, y0, x1 - x0, y1 - y0)
-
-
-def to_pixels(sel, bounds, image_size) -> tuple:
-    """A selection in points -> the crop box in the picture's pixels (x, y, w, h), at least one pixel."""
-    sx, sy = image_size[0] / bounds[0], image_size[1] / bounds[1]
-    x, y, w, h = sel
-    px, py = int(round(x * sx)), int(round(y * sy))
-    return px, py, max(1, min(int(round(w * sx)), image_size[0] - px)), max(1, min(int(round(h * sy)), image_size[1] - py))
-
-
-def _inside(r, p) -> bool:
-    return r[0] <= p[0] <= r[0] + r[2] and r[1] <= p[1] <= r[1] + r[3]
 
 
 class _SelectWindow(NSWindow):
@@ -280,33 +239,12 @@ class _SelectView(NSView):
     # ---- geometry
     @objc.python_method
     def _handle_point(self, name):
-        x, y, w, h = self.sel
-        fx, fy = HANDLES[name]
-        return x + w * fx, y + h * fy
+        return handle_point(self.sel, name)
 
     @objc.python_method
     def _hit(self, p):
-        """What is under the pointer: 'cancel' | 'add' | a handle name | 'inside' | None."""
-        if self.sel is None:
-            return None
-        if self.ready:
-            cancel, add, _where = button_rects(self.sel, self.size())
-            if _inside(cancel, p):
-                return "cancel"
-            if _inside(add, p):
-                return "add"
-        x, y, w, h = self.sel
-        for name in ("nw", "ne", "sw", "se"):  # corners first, with a generous reach
-            hx, hy = self._handle_point(name)
-            if abs(p[0] - hx) <= CORNER_HIT and abs(p[1] - hy) <= CORNER_HIT:
-                return name
-        band = min(EDGE, w / 3, h / 3)  # a small area keeps some inside to move it by
-        if x - EDGE <= p[0] <= x + w + EDGE and y - EDGE <= p[1] <= y + h + EDGE:
-            dist = {"n": abs(p[1] - y), "s": abs(p[1] - (y + h)), "w": abs(p[0] - x), "e": abs(p[0] - (x + w))}
-            name = min(dist, key=dist.get)  # the nearest edge line, along its whole length
-            if dist[name] <= band:
-                return name
-        return "inside" if _inside(self.sel, p) else None
+        """What is under the pointer: 'cancel' | 'add' | a handle name | 'inside' | None (see selection.hit)."""
+        return hit(self.sel, p, self.size(), self.ready)
 
     @objc.python_method
     def _cursor_for(self, hit):
@@ -318,7 +256,7 @@ class _SelectView(NSView):
             try:  # macOS 15+: proper edge and diagonal resize cursors
                 return NSCursor.frameResizeCursorFromPosition_inDirections_(FRAME_POSITIONS[hit], AppKit.NSCursorFrameResizeDirectionsAll)
             except Exception:
-                pass
+                log.debug("The diagonal resize cursors need macOS 15")
         if hit in ("n", "s"):
             return NSCursor.resizeUpDownCursor()
         if hit in ("e", "w"):
@@ -491,6 +429,7 @@ class AreaSelector:
 
             self.view.snapper = boxes_at
         except Exception:
+            log.warning("Snapping to windows is off for this screenshot; drag to choose instead", exc_info=True)
             self.view.snapper = None  # choosing by dragging still works
         win.setContentView_(self.view)
         self._pixels = (w, h)

@@ -1,7 +1,8 @@
 import unittest
-from unittest import mock
 
-from meeting_transcriber.recording import device_watcher
+from types import SimpleNamespace
+
+from meeting_transcriber import platforms
 from meeting_transcriber.recording.device_watcher import DeviceWatcher
 
 
@@ -9,10 +10,10 @@ class Watcher(unittest.TestCase):
     def setUp(self):
         self.ids = {"in": 1, "out": 10}
         names = {1: "MacBook Mic", 2: "AirPods", 10: "Speakers", 11: "AirPods"}
-        for target, fn in (("default_input_id", lambda: self.ids["in"]), ("default_output_id", lambda: self.ids["out"]), ("device_name", names.get)):
-            p = mock.patch.object(device_watcher, target, fn)
-            p.start()
-            self.addCleanup(p.stop)
+        devices = SimpleNamespace(default_input=lambda: self.ids["in"], default_output=lambda: self.ids["out"], name=names.get)
+        p = platforms.use(audio_devices=devices)  # (the platform layer's devices, replaced: no CoreAudio in a test)
+        p.__enter__()
+        self.addCleanup(p.__exit__, None, None, None)
         self.seen = []
         self.recording = False
         self.watcher = DeviceWatcher(lambda track, name: self.seen.append((track, name)), active=lambda: not self.recording)

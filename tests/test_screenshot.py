@@ -1,6 +1,6 @@
 import unittest
 
-from meeting_transcriber.recording import screenshot as S
+from meeting_transcriber.recording import selection as S  # (the geometry; screenshot.py draws it)
 
 SCREEN = (840.0, 540.0)
 
@@ -21,6 +21,27 @@ class Geometry(unittest.TestCase):
         c, add, _w = S.button_rects((0, 0, 840, 540), SCREEN)  # the whole screen
         for r in (c, add):
             self.assertTrue(0 <= r[0] and r[0] + r[2] <= SCREEN[0] and 0 <= r[1] and r[1] + r[3] <= SCREEN[1])
+
+    def test_what_the_pointer_is_on(self):
+        sel = (100.0, 80.0, 420.0, 260.0)
+        self.assertIsNone(S.hit(None, (5, 5), SCREEN, ready=True))  # nothing chosen yet
+        self.assertEqual(S.hit(sel, (100, 80), SCREEN, ready=True), "nw")  # a corner, with some reach around it
+        self.assertEqual(S.hit(sel, (100 + 420 + 15, 80 + 260 + 15), SCREEN, ready=False), "se")
+        self.assertEqual(S.hit(sel, (300, 80 + 5), SCREEN, ready=True), "n")  # near the top edge line, inside or out
+        self.assertEqual(S.hit(sel, (300, 80 - 10), SCREEN, ready=True), "n")
+        self.assertEqual(S.hit(sel, (300, 200), SCREEN, ready=True), "inside")
+        self.assertIsNone(S.hit(sel, (20, 20), SCREEN, ready=True))
+        cancel, add, _ = S.button_rects(sel, SCREEN)
+        middle = lambda r: (r[0] + r[2] / 2, r[1] + r[3] / 2)  # noqa: E731
+        self.assertEqual(S.hit(sel, middle(cancel), SCREEN, ready=True), "cancel")
+        self.assertEqual(S.hit(sel, middle(add), SCREEN, ready=True), "add")
+        self.assertEqual(S.hit(sel, middle(add), SCREEN, ready=False), "inside")  # no buttons while it is being chosen
+
+    def test_a_small_area_keeps_some_inside_to_move_it_by(self):
+        sel = (100.0, 100.0, 60.0, 60.0)  # (smaller than twice the corners' reach, it is all corners)
+        self.assertEqual(S.hit(sel, (130, 130), SCREEN, ready=False), "inside")  # the edge bands shrink to leave a middle
+        self.assertEqual(S.hit(sel, (130, 112), SCREEN, ready=False), "n")
+        self.assertEqual(S.handle_point(sel, "s"), (130.0, 160.0))
 
     def test_normalized_corners_and_clamping(self):
         self.assertEqual(S.normalized(300, 200, 100, 50, SCREEN), (100, 50, 200, 150))  # dragged up and to the left

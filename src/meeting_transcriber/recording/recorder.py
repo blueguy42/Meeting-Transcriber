@@ -1,33 +1,32 @@
-"""Records mic (sounddevice) + system audio (sck-audio helper) + screenshots into a meeting folder.
+"""A recording session: the meeting folder, its clock, pauses and mutes, meta.json and screenshots. The sound itself is
+captured by two tracks, each its own class: the microphone (mic.py) and the system audio helper (system_audio.py).
 
 What a meeting folder holds is described in meetings/meeting.py."""
 
-import queue
+import logging
 import shutil
-import signal
-import subprocess
 import threading
 import time
-import wave
 from datetime import datetime
 from pathlib import Path
 
 from ..meetings.meeting import Meeting
-from ..settings import config
 from ..settings.model import Settings
+from ..platforms import helper_protocol as helper
 from .clock import RecordingClock
-from .coreaudio import default_input_id, default_output_id, device_name
 from .device_events import merged_events
+from .mic import MIC_STUCK, SR, MicCapture  # noqa: F401  (SR, MIC_STUCK: also read from here)
 from .screen import grab_display, mouse_position, screen_access
-from .wavtools import cut_wav, make_resampler
+from .system_audio import SystemAudioTrack
+from .wavtools import cut_wav
 
-
-SR = 16000
-MIC_CLOSE_TIMEOUT = 3.0  # seconds the microphone gets to shut down before it is given up on
-MIC_STUCK = "The microphone didn't shut down. Quit Meeting Transcriber and open it again before your next recording."
+log = logging.getLogger(__name__)
 
 
 class Recorder:
+    """The recording session (the plan calls it RecordingSession; the name Recorder is kept, as the app and the command line
+    use it)."""
+
     def __init__(self, cfg: Settings, on_warning=print):
         self.cfg = cfg
         self.warn = on_warning
@@ -35,26 +34,11 @@ class Recorder:
         self.clock = RecordingClock()  # the recording's own time: wall time minus pauses (see clock.py)
         self.mic_first: float | None = None
         self.sys_first: float | None = None
-        self._stream = None
-        self._wav = None
-        self._q: queue.Queue = queue.Queue()
-        self._writer: threading.Thread | None = None
-        self._proc: subprocess.Popen | None = None
-        self._mic_lock = threading.Lock()  # guards opening/closing the mic stream (watchdog vs. stop)
-        self._mic_stop = threading.Event()
-        self._mic_watcher: threading.Thread | None = None
-        self._mic_dev: int | None = None  # default input device the stream was opened on
-        self._mic_last = 0.0  # when the mic callback last ran
-        self._mic_written = 0  # samples written to mic.wav (at SR)
-        self._mic_resync = False  # stream was reopened: pad the gap with silence
-        self._mic_lost = False
-        self.mic_stuck = False  # a stream never finished closing: audio is unusable until the app is restarted (see _drop_mic)
-        self._mic_events: list[dict] = []  # device changes during the recording (wall clock)
-        self._out_watcher: threading.Thread | None = None
         self.on_device_change = None  # ("mic" | "system", device name): called from a watcher thread when the device was switched
-        self._mic_start_device: str | None = None  # default input / output when the recording started
-        self._system_start_device: str | None = None
-        self._system_events: list[dict] = []  # default output changes during the recording (wall clock)
+        self.mic = MicCapture(paused=lambda: self.clock.paused, muted=lambda: self.mic_muted, rel=lambda t, o: self.clock.rel(t, o),
+                              on_first=self._mic_started, on_device_change=self._device_changed, warn=lambda m: self.warn(m))
+        self.system = SystemAudioTrack(on_first=self._system_started, on_device_change=self._device_changed,
+                                       on_unconfirmed=self._unconfirmed, warn=lambda m: self.warn(m))
         self.shot_count = 0
         self.mic_muted = False
         self.sys_muted = False
@@ -67,6 +51,11 @@ class Recorder:
         self._meta_dirty = threading.Event()
         self._meta_stop = threading.Event()
         self._meta_thread: threading.Thread | None = None
+
+    @property
+    def mic_stuck(self) -> bool:
+        """A microphone stream never finished closing: no recording can start until the app is restarted."""
+        return self.mic.stuck
 
     @property
     def recording(self) -> bool:
@@ -118,207 +107,37 @@ class Recorder:
         return meeting
 
     def _start_capture(self, meeting: Meeting) -> None:
-        import sounddevice as sd
+        self.system.start(meeting.recordings_dir / "system.wav", self.sys_muted)
+        self.mic.start(meeting.recordings_dir / "mic.wav")
 
-        # system audio via ScreenCaptureKit helper
-        helper = config.helper_path()
-        if helper is None:
-            self.warn("sck-audio helper not found - recording mic only")
+    def _mic_started(self, at: float) -> None:
+        self.mic_first = at
+        self._meta_dirty.set()  # (the saver writes it: no disk work on the audio thread)
+
+    def _system_started(self, at: float) -> None:
+        self.sys_first = at
+        self._meta_dirty.set()
+
+    def _unconfirmed(self, command: helper.Command) -> None:
+        if command is helper.Command.MUTE:
+            self.warn("system audio mute not confirmed by the helper - what is played may still be recorded")
         else:
-            self._proc = subprocess.Popen(
-                [str(helper), str(meeting.recordings_dir / "system.wav"), *(["--muted"] if self.sys_muted else [])],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-            )
-            threading.Thread(target=self._read_helper, daemon=True).start()
-
-        # microphone
-        self._wav = wave.open(str(meeting.recordings_dir / "mic.wav"), "wb")
-        self._wav.setnchannels(1)
-        self._wav.setsampwidth(2)
-        self._wav.setframerate(SR)
-        self._writer = threading.Thread(target=self._write_loop, daemon=True)
-        self._writer.start()
-
-        self._mic_stop.clear()
-        self._mic_written = 0
-        self._mic_resync = False
-        self._mic_lost = False
-        self._mic_events = []
-        self._system_events = []
-        self._mic_start_device = device_name(default_input_id())
-        self._system_start_device = device_name(default_output_id())
-        if helper is not None:
-            self._out_watcher = threading.Thread(target=self._watch_output, daemon=True)
-            self._out_watcher.start()
-        if self._open_mic():
-            self._mic_watcher = threading.Thread(target=self._watch_mic, daemon=True)
-            self._mic_watcher.start()
-
-    def _open_mic(self) -> bool:
-        """Open the default input at 16 kHz, or at its own rate with our own resampler. Warns and returns False on failure."""
-        import sounddevice as sd
-
-        resampler = None
-
-        def cb(indata, frames, time_info, status):
-            now = time.time()
-            self._mic_last = now
-            if self.paused:  # nothing is written while paused: the file just carries on afterwards
-                return
-            if self.mic_first is None:
-                self.mic_first = now
-                self._meta_dirty.set()  # (no disk work on the audio thread)
-            pcm = indata[:, 0] if resampler else indata  # fallback path may deliver several channels
-            if resampler:
-                pcm = resampler(pcm)
-            if self._mic_resync:  # reopened after a device change: keep the file aligned with the clock
-                self._mic_resync = False
-                gap = int(self.clock.rel(now, self.mic_first) * SR) - self._mic_written - len(pcm)
-                if gap > 0:
-                    self._q.put(bytes(gap * 2))
-                    self._mic_written += gap
-            self._mic_written += len(pcm)
-            # muted: keep the file running (so it stays aligned with the clock) but write silence
-            self._q.put(bytes(pcm.nbytes) if self.mic_muted else bytes(pcm))
-
-        self._mic_dev = default_input_id()
-        self._mic_last = time.time()
-        try:
-            try:
-                self._stream = sd.InputStream(samplerate=SR, channels=1, dtype="int16", callback=cb)
-                self._stream.start()
-            except Exception as e:
-                # CoreAudio (-10851 "Invalid Property Value") rejects 16 kHz on some inputs, e.g. Bluetooth
-                # headsets and aggregate devices. Open it at its own rate and resample ourselves.
-                self.warn(f"microphone rejected {SR} Hz ({e}); retrying at the device rate")
-                if self._stream is not None:
-                    self._stream.close()
-                info = sd.query_devices(kind="input")
-                rate = int(info["default_samplerate"])
-                resampler = make_resampler(rate, SR)
-                self._stream = sd.InputStream(samplerate=rate, channels=1, dtype="int16", callback=cb)
-                self._stream.start()
-            return True
-        except Exception as e:  # no mic permission / no device
-            self.warn(f"microphone unavailable: {e}")
-            self._stream = None
-            return False
-
-    def _drop_mic(self) -> None:
-        """Close the microphone stream, without ever hanging the app on it.
-
-        Stopping a stream can deadlock inside CoreAudio (PortAudio's IO thread and the caller each wait for the other's
-        lock). So it is closed on a thread of its own: if that doesn't come back it is left behind, the recording is
-        finished as usual, and mic_stuck says that no stream may be touched again in this process."""
-        stream, self._stream = self._stream, None
-        if stream is None:
-            return
-
-        def close():
-            try:
-                stream.stop()
-                stream.close()
-            except Exception:
-                pass
-
-        closer = threading.Thread(target=close, daemon=True)
-        closer.start()
-        closer.join(MIC_CLOSE_TIMEOUT)
-        if closer.is_alive():
-            self.mic_stuck = True
-            self.warn(MIC_STUCK)
-
-    def _watch_mic(self) -> None:
-        """Follow the default microphone: reopen when it changes, vanishes or stops delivering audio.
-
-        The gap is filled with silence so mic.wav stays aligned with the clock and the system track."""
-        import sounddevice as sd
-
-        pending = None  # the switch / stall being handled, logged once the mic is open again
-        while not self._mic_stop.wait(1.0):
-            with self._mic_lock:
-                if self._mic_stop.is_set():
-                    return
-                cur = default_input_id()
-                if self._stream is None:  # lost earlier: retry until a device is back
-                    reason = "retry"
-                elif cur is not None and self._mic_dev is not None and cur != self._mic_dev:
-                    reason = "changed"
-                elif not self._stream.active or time.time() - self._mic_last > 3:
-                    reason = "stalled"
-                else:
-                    continue
-                if reason != "retry":
-                    pending = {"t": time.time(), "event": "switched" if reason == "changed" else "stalled"}
-                    self._drop_mic()
-                    if self.mic_stuck:  # nothing can be reopened: the rest of this recording has no microphone
-                        self._mic_events.append({**pending, "event": "lost"})
-                        return
-                    if not self._mic_lost:
-                        self.warn("microphone changed or disconnected - reopening")
-                try:  # PortAudio only sees devices that existed when it was initialised
-                    sd._terminate()
-                    sd._initialize()
-                except Exception:
-                    pass
-                self._mic_resync = True
-                if self._open_mic():
-                    if self._mic_lost:
-                        self.warn("microphone is back")
-                    self._mic_lost = False
-                    try:
-                        name = sd.query_devices(kind="input")["name"]
-                    except Exception:
-                        name = None
-                    if pending is None:  # back after a spell with no mic
-                        pending = {"t": time.time(), "event": "restored"}
-                    self._mic_events.append({**pending, "device": name})
-                    if pending["event"] in ("switched", "restored"):
-                        self._device_changed("mic", name)
-                    pending = None
-                else:
-                    if not self._mic_lost:  # one entry per outage, not one per retry
-                        self._mic_events.append({**pending, "event": "lost"})
-                    pending = None
-                    self._mic_lost = True
+            self.warn("system audio unmute not confirmed by the helper - the system audio may stay silent")
 
     def _device_changed(self, track: str, name: str | None) -> None:
         if name and self.on_device_change is not None:
             try:
                 self.on_device_change(track, name)
             except Exception:
-                pass
-
-    def _watch_output(self) -> None:
-        """Log changes of the default output device. System audio is captured from the whole display, so
-        it keeps recording across a change; this only notes which device it was playing through."""
-        cur = default_output_id()
-        while not self._mic_stop.wait(1.0):
-            new = default_output_id()
-            if new is not None and new != cur:
-                cur = new
-                name = device_name(new)
-                self._system_events.append({"t": time.time(), "event": "switched", "device": name})
-                self._device_changed("system", name)
+                log.warning("Telling about a device change failed", exc_info=True)
 
     # ---- mute: the audio is replaced by silence at the source, so what was said is never saved
-    def _send_helper(self, command: str) -> bool:
-        try:
-            self._proc.stdin.write(command + "\n")
-            self._proc.stdin.flush()
-            return True
-        except (AttributeError, OSError, ValueError):  # no helper, or it has exited
-            return False
-
     def set_muted(self, track: str, muted: bool) -> bool:
         """Mute or unmute "mic" or "system", recording or not (it applies to the next recording too).
         Returns False if the system audio helper is running but can't be reached."""
         with self._mute_lock:
             if track == "system":
-                if self.recording and not self.paused and not self._send_helper("MUTE" if muted else "UNMUTE"):  # paused: the helper stays silent until resume
+                if self.recording and not self.paused and not self.system.send(helper.Command.for_muted(muted)):  # paused: the helper stays silent until resume
                     return False
                 self.sys_muted = muted
             else:
@@ -341,7 +160,7 @@ class Recorder:
         with self._mute_lock:
             if not self.recording or self.paused:
                 return False
-            if self._proc is not None and not self._send_helper("MUTE"):
+            if self.system.running and not self.system.send(helper.Command.MUTE):
                 return False
             self.clock.pause()
             self._meta_dirty.set()
@@ -352,10 +171,10 @@ class Recorder:
             if not self.recording or not self.paused:
                 return False
             now = time.time()
-            if self._proc is not None:
-                self._send_helper("MUTE" if self.sys_muted else "UNMUTE")  # back to the mute you had set
+            if self.system.running:
+                self.system.send(helper.Command.for_muted(self.sys_muted))  # back to the mute you had set
             self.clock.resume(now)
-            self._mic_resync = True  # the clock moved on without the file: no padding for the paused time
+            self.mic.resync()  # the clock moved on without the file: no padding for the paused time
             self._meta_dirty.set()
         return True
 
@@ -373,22 +192,6 @@ class Recorder:
         if meeting.folder.resolve().parent == root:  # only ever a meeting folder inside the meetings folder
             shutil.rmtree(meeting.folder, ignore_errors=True)
         return meeting
-
-    def _read_helper(self):
-        for line in self._proc.stdout:
-            line = line.strip()
-            if line.startswith("FIRST "):
-                self.sys_first = float(line.split()[1])
-                self._meta_dirty.set()
-            elif line.startswith("ERROR"):
-                self.warn(f"system audio: {line[6:]} (check Screen Recording permission)")
-
-    def _write_loop(self):
-        while True:
-            chunk = self._q.get()
-            if chunk is None:
-                return
-            self._wav.writeframes(chunk)
 
     def screenshot(self) -> Path | None:
         """The whole screen under the mouse, saved at once (the command line uses this; the app lets you choose an area)."""
@@ -442,32 +245,8 @@ class Recorder:
     def _close(self) -> None:
         """Stop everything that may be running. Safe to call twice and after a partial start."""
         self._stop_meta_saver()  # first: nothing may write into the folder once it is being finished or deleted
-        self._mic_stop.set()
-        if self._mic_watcher is not None:
-            self._mic_watcher.join(timeout=10)
-            self._mic_watcher = None
-        if self._out_watcher is not None:
-            self._out_watcher.join(timeout=5)
-            self._out_watcher = None
-        with self._mic_lock:
-            self._drop_mic()
-        if self._writer is not None:
-            self._q.put(None)
-            self._writer.join(timeout=5)
-            self._writer = None
-        if self._wav is not None:
-            try:
-                self._wav.close()
-            except Exception:
-                pass
-            self._wav = None
-        if self._proc is not None:
-            try:
-                self._proc.send_signal(signal.SIGINT)
-                self._proc.wait(timeout=8)
-            except Exception:
-                self._proc.kill()
-            self._proc = None
+        self.mic.close()
+        self.system.close()  # SIGINT, then kill if it does not finish the file in time (see helper_protocol)
 
     # ---- meta.json: what this recording knew, saved at the start, kept up to date, and finished when it stops
     def _start_meta_saver(self) -> None:
@@ -495,13 +274,15 @@ class Recorder:
             try:
                 self._save_meta(time.time(), complete=False)
             except Exception:
-                pass  # (the next save tries again; stopping saves the real one)
+                log.warning("Could not save meta.json while recording (the next change tries again; stopping saves it)", exc_info=True)
 
     def _save_meta(self, end: float, complete: bool) -> None:
         with self._meta_lock:
             meeting = self.meeting
             if meeting is not None and meeting.folder.exists():
                 meeting.write_meta(self._build_meta(end, complete))
+            if complete:  # the final save: let go of the meeting under the same lock, so no save can come after it
+                self.meeting = None
 
     def _build_meta(self, end: float, complete: bool) -> dict:
         with self._mute_lock:  # pause, resume and mute change these together
@@ -521,11 +302,11 @@ class Recorder:
         for track in ("mic", "system"):
             spans = mute_spans[track] + ([(mute_start[track], end)] if mute_start[track] is not None else [])  # still muted now
             meta[f"{track}_muted"] = [[round(rel(a), 1), round(rel(b), 1)] for a, b in spans]
-        meta["mic_device"] = self._mic_start_device  # default input / output when recording started
-        meta["system_device"] = self._system_start_device
+        meta["mic_device"] = self.mic.start_device  # default input / output when recording started
+        meta["system_device"] = self.system.start_device
         if pauses:  # "at": recording time of the pause, "for": seconds not recorded
             meta["paused"] = [{"at": round(rel(a), 1), "for": round(b - a, 1)} for a, b in pauses]
-        events = merged_events(list(self._mic_events), list(self._system_events), rel)
+        events = merged_events(list(self.mic.events), list(self.system.events), rel)
         if events:
             meta["device_events"] = events
         meta["complete"] = complete  # False: the app quit or crashed before the recording was stopped
