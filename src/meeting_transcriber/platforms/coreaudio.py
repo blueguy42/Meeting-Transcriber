@@ -1,4 +1,9 @@
-"""The default input and output devices and their names, straight from CoreAudio (PortAudio's own list is a stale snapshot)."""
+"""The default input and output devices and their names, straight from CoreAudio (PortAudio's own list is a stale snapshot).
+macOS only: reached through platforms.current().audio_devices (platforms/macos.py CoreAudioDevices)."""
+
+import logging
+
+log = logging.getLogger(__name__)
 
 
 def _coreaudio():
@@ -26,6 +31,7 @@ def _default_device_id(selector: int) -> int | None:
         ok = _audio_prop(_coreaudio(), 1, selector, dev)  # 1 = the system object
         return dev.value if ok and dev.value else None
     except Exception:
+        log.debug("Could not ask Core Audio for the default device", exc_info=True)
         return None
 
 
@@ -57,4 +63,5 @@ def device_name(dev: int | None) -> str | None:
         cf.CFRelease(ref)
         return buf.value.decode() if ok else None
     except Exception:
+        log.debug("Could not ask Core Audio for a device's name", exc_info=True)
         return None
