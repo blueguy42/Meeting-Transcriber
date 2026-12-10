@@ -1,12 +1,9 @@
 """Looking at the audio itself: loading a recording, its loudness envelope, where the speech is, and speaker echo on the mic."""
 
-import struct
-from pathlib import Path
-
 import numpy as np
 
+from ..core.wav import SR, load_wav  # noqa: F401  (load_wav: also used from here by transcribe)
 
-SR = 16000
 SILENT_RMS = 0.003
 FPS = 50  # envelope frames per second (20 ms)
 FRAME = SR // FPS
@@ -14,40 +11,6 @@ MIN_GAP_S = 1.5  # a pause shorter than this stays inside one speech region
 PAD_S = 0.3
 MAX_REGION_S = 28.0  # Whisper decodes 30 s windows; longer speech is cut at its quietest point
 ECHO_CORR = 0.6  # envelope correlation between mic and system audio that means "speaker bleed"
-
-
-def load_wav(path: Path) -> np.ndarray:
-    """Mono float32 @16 kHz. Parses the header by hand so recordings that were never
-    finalised (app crash, force-quit) still load, and resamples if the source rate differs."""
-    raw = path.read_bytes()
-    pos, fmt, data = 12, None, b""
-    while pos + 8 <= len(raw):
-        cid, size = raw[pos : pos + 4], int.from_bytes(raw[pos + 4 : pos + 8], "little")
-        body = pos + 8
-        if cid == b"fmt ":
-            fmt = struct.unpack("<HHIIHH", raw[body : body + 16])  # tag, ch, rate, _, _, bits
-        elif cid == b"data":
-            end = body + size
-            if size == 0 or end > len(raw):
-                end = len(raw)  # unfinalised header: read to end of file
-            data = raw[body:end]
-            break
-        pos = body + size + (size & 1)
-    if fmt is None:
-        raise ValueError(f"{path.name}: not a WAV file")
-    tag, ch, rate, _, _, bits = fmt
-    if bits == 16:
-        x = np.frombuffer(data[: len(data) // 2 * 2], dtype=np.int16).astype(np.float32) / 32768.0
-    elif bits == 32 and tag == 3:
-        x = np.frombuffer(data[: len(data) // 4 * 4], dtype=np.float32).copy()
-    else:
-        raise ValueError(f"{path.name}: unsupported WAV format (tag={tag}, bits={bits})")
-    if ch > 1:
-        x = x[: len(x) // ch * ch].reshape(-1, ch).mean(axis=1)
-    if rate != SR and len(x):
-        n = int(len(x) * SR / rate)
-        x = np.interp(np.linspace(0, len(x) - 1, n), np.arange(len(x)), x).astype(np.float32)
-    return x
 
 
 def envelope(audio: np.ndarray) -> np.ndarray:

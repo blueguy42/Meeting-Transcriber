@@ -3,6 +3,7 @@
 import difflib
 import re
 
+from ..core.timestamps import transcript as fmt_ts  # noqa: F401  (also imported from here)
 from ..meetings import numbering
 from ..meetings.meeting import Meeting
 
@@ -68,13 +69,6 @@ def title_terms(meeting: Meeting) -> list[str]:
     if not sep:
         return []
     return [w for w in re.findall(r"[^\W\d_][\w-]*", title) if len(w) > 2 and w.lower() not in TITLE_STOP]
-
-
-def fmt_ts(sec: float) -> str:
-    """Hours, minutes, seconds and milliseconds ("00:01:20.350"): where a line starts to the millisecond, which is what a speaker's sample
-    is cut from."""
-    ms = max(0, round(sec * 1000))
-    return f"{ms // 3600000:02d}:{ms % 3600000 // 60000:02d}:{ms % 60000 // 1000:02d}.{ms % 1000:03d}"
 
 
 def label_speakers(segs: list[dict], turns: list, offset: float, base: str, style: str = numbering.DEFAULT) -> list[dict]:

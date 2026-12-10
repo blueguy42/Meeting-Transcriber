@@ -1,6 +1,6 @@
 """The short hint of names and terms the speech model listens for."""
 
-PROMPT_ROOM = 600  # characters of words that fit (Whisper's prompt window is about 224 tokens)
+from ..settings.rules import PROMPT_ROOM  # characters of words that fit
 
 
 def vocabulary_prompt(vocab: list[str]) -> str | None:

@@ -1,13 +1,15 @@
-"""Turning speech bursts into text with mlx-whisper: language handling, hallucination filters, and the burst loop (with its checkpoint)."""
+"""Turning speech bursts into text with a transcription engine (engine.py; mlx-whisper on macOS): language handling,
+hallucination filters, and the burst loop (with its checkpoint)."""
 
 import re
 
 import numpy as np
 
-from ..processing.control import Stopped
+from ..core.control import Stopped
 from ..settings.model import Settings
 from .analysis import FPS, FRAME, SR, voiced_fraction
 from .checkpoint import Checkpoint
+from .engine import TranscriptionEngine, engine_for
 from .prompt import vocabulary_prompt
 
 
@@ -25,15 +27,8 @@ PHANTOM = re.compile(
 LEADING_HAI = re.compile(r"^hai[,.]?\s+", re.I)  # weak Indonesian bursts often get a spurious "Hai" in front
 
 
-def _run(mlx_whisper, audio, cfg, language):
-    return mlx_whisper.transcribe(
-        audio,
-        path_or_hf_repo=cfg.model,
-        language=language,
-        initial_prompt=vocabulary_prompt(cfg.vocabulary),
-        condition_on_previous_text=False,
-        verbose=None,
-    )
+def _run(engine: TranscriptionEngine, audio, cfg, language):
+    return engine.transcribe(audio, language, vocabulary_prompt(cfg.vocabulary))
 
 
 def clean_segment(seg: dict, voiced: float = 1.0) -> str | None:
@@ -68,18 +63,18 @@ def _dominant(votes: dict) -> str | None:
     return lang if n / total >= 0.8 else None
 
 
-def _transcribe_region(mlx_whisper, piece: np.ndarray, cfg: Settings, state: dict):
+def _transcribe_region(engine: TranscriptionEngine, piece: np.ndarray, cfg: Settings, state: dict):
     lang, allowed = cfg.language, cfg.allowed_languages
     if lang != "auto":
-        return _run(mlx_whisper, piece, cfg, lang)
+        return _run(engine, piece, cfg, lang)
     short = len(piece) < SHORT_REGION_S * SR
     hint = state.get("lang") if short else None  # trust the previous burst over a 2-second guess
-    res = _run(mlx_whisper, piece, cfg, hint)
+    res = _run(engine, piece, cfg, hint)
     if hint is None:
         det = LANG_MAP.get(res.get("language"), res.get("language"))
         if det not in allowed or det != res.get("language"):
             det = det if det in allowed else (state.get("lang") or allowed[0])
-            res = _run(mlx_whisper, piece, cfg, det)
+            res = _run(engine, piece, cfg, det)
         if not short:
             votes = state.setdefault("votes", {})
             main = _dominant(votes)
@@ -88,7 +83,7 @@ def _transcribe_region(mlx_whisper, piece: np.ndarray, cfg: Settings, state: dic
                 # Whisper reads faint or muffled speech (the other people through your mic) as English quite often, and when it does it does not
                 # transcribe the Indonesian it hears but translates it. On a track that is almost all one language, decode the burst in that one
                 # too and keep the reading Whisper is surer of: a real English sentence is much more certain in English than as Indonesian.
-                retry = _run(mlx_whisper, piece, cfg, main)
+                retry = _run(engine, piece, cfg, main)
                 if _confidence(retry) >= _confidence(res):
                     res, chosen = retry, main
             state["lang"] = chosen
@@ -96,10 +91,10 @@ def _transcribe_region(mlx_whisper, piece: np.ndarray, cfg: Settings, state: dic
     return res
 
 
-def transcribe_regions(audio, regions, cfg, offset, speaker, progress=lambda f: None, env=None, thr=None, ck: Checkpoint | None = None):
-    import mlx_whisper
-
-    fp = Checkpoint.fingerprint(cfg, audio, regions) if ck is not None else ""
+def transcribe_regions(audio, regions, cfg, offset, speaker, progress=lambda f: None, env=None, thr=None, ck: Checkpoint | None = None,
+                       engine: TranscriptionEngine | None = None):
+    engine = engine_for(cfg) if engine is None else engine
+    fp = Checkpoint.fingerprint(cfg, audio, regions, engine.name) if ck is not None else ""
     start, out, state = ck.resume(speaker, fp) if ck is not None else (0, [], {})
     for n, (a, b) in enumerate(regions):
         if n < start:
@@ -112,7 +107,7 @@ def transcribe_regions(audio, regions, cfg, offset, speaker, progress=lambda f: 
                 ck.save()  # bursts before this one are done: Resume continues here
             raise
         t0 = a * FRAME
-        res = _transcribe_region(mlx_whisper, audio[t0 : b * FRAME], cfg, state)
+        res = _transcribe_region(engine, audio[t0 : b * FRAME], cfg, state)
         for seg in res["segments"]:
             voiced = voiced_fraction(env, thr, a + seg["start"] * FPS, a + seg["end"] * FPS) if env is not None and thr else 1.0
             text = clean_segment(seg, voiced)
