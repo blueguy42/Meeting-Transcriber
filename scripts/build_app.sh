@@ -1,5 +1,8 @@
 #!/bin/bash
-# Builds MeetingTranscriber.app (double-clickable app) in the project folder.
+# Builds MeetingTranscriber.app (double-clickable app) in the project folder. The app is self-contained: it has its own Python
+# environment with the app installed in it (not linked to this folder), so it keeps working when moved, for example to
+# /Applications. It still uses the Python it was built with (Homebrew's or python.org's): keep that installed.
+# Also sets up .venv here, for the command line and for connecting Claude (see the README).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -19,7 +22,7 @@ fi
 # Python 3.11 or newer: the one the Mac ships with is too old, so look for the usual places.
 python_ok() { "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; }
 PY=""
-for c in python3.13 python3.12 python3.11 python3 /opt/homebrew/bin/python3 /usr/local/bin/python3 \
+for c in python3.14 python3.13 python3.12 python3.11 python3 /opt/homebrew/bin/python3 /usr/local/bin/python3 \
          /Library/Frameworks/Python.framework/Versions/Current/bin/python3; do
   if command -v "$c" >/dev/null 2>&1 && python_ok "$c"; then PY="$(command -v "$c")"; break; fi
 done
@@ -42,14 +45,27 @@ if ! .venv/bin/pip install -q -e .; then
 fi
 
 echo "→ assembling app bundle"
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -O native/launcher/main.swift -o "$APP/Contents/MacOS/MeetingTranscriber"
-cp native/sck-audio/.build/release/sck-audio "$APP/Contents/Resources/sck-audio"
-cp resources/icons/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-echo "$ROOT" > "$APP/Contents/Resources/project_path.txt"
+# Built next to the old one and swapped in at the end: a failed build leaves the working app in place.
+NEW="$ROOT/MeetingTranscriber.app.building"
+rm -rf "$NEW"
+trap 'rm -rf "$NEW"' EXIT
+mkdir -p "$NEW/Contents/MacOS" "$NEW/Contents/Resources"
+swiftc -O native/launcher/main.swift -o "$NEW/Contents/MacOS/MeetingTranscriber"
+cp native/sck-audio/.build/release/sck-audio "$NEW/Contents/Resources/sck-audio"
+cp src/meeting_transcriber/resources/icons/AppIcon.icns "$NEW/Contents/Resources/AppIcon.icns"
 
-cat > "$APP/Contents/Info.plist" <<PLIST
+echo "→ the app's own Python environment (the tested versions in constraints-macos.txt)"
+"$PY" -m venv "$NEW/Contents/Resources/venv"
+had_build=0; [ -e build ] && had_build=1
+if ! "$NEW/Contents/Resources/venv/bin/python" -m pip install -q --upgrade pip \
+   || ! "$NEW/Contents/Resources/venv/bin/python" -m pip install -q . -c constraints-macos.txt; then
+  fail "Installing the app's Python packages failed." "Check your internet connection and run this script again."
+fi
+# Compiled now, so the running app never writes into its signed bundle (the launcher also tells Python not to).
+"$NEW/Contents/Resources/venv/bin/python" -m compileall -q "$NEW/Contents/Resources/venv/lib" >/dev/null || true
+[ "$had_build" = 1 ] || rm -rf build  # what building the package left in this folder (only if it made it)
+
+cat > "$NEW/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -68,7 +84,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 
-codesign --force --deep -s - "$APP"
+codesign --force --deep -s - "$NEW"
+rm -rf "$APP"
+mv "$NEW" "$APP"
+trap - EXIT
 
 # macOS caches app icons by path; rebuilding in place can leave a stale (or generic) icon showing.
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister

@@ -56,14 +56,20 @@ def _pump(read_fd: int, logger: logging.Logger) -> None:
 
 
 _done = False
+_real = None  # the stderr from before setup(): a terminal for the CLI, the log file for the app
+
+
+def console():
+    """Where to write a line meant for a person, as it is (setup() turns whatever goes to stderr into log records)."""
+    return _real or sys.stderr
 
 
 def setup(level: int = logging.INFO) -> None:
-    global _done
+    global _done, _real
     if _done:
         return
     _done = True
-    real = os.fdopen(os.dup(2), "w", encoding="utf-8", buffering=1)  # where our own records go: the file the launcher opened
+    real = _real = os.fdopen(os.dup(2), "w", encoding="utf-8", buffering=1)  # where our own records go: the file the launcher opened
     handler = logging.StreamHandler(real)
     handler.setFormatter(logging.Formatter(_FORMAT, _DATEFMT))
     root = logging.getLogger()
