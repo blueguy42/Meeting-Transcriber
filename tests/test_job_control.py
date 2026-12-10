@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from meeting_transcriber.processing import control, progress
+from meeting_transcriber.core import control, progress
 from meeting_transcriber.summary import summarize
 from meeting_transcriber.meetings.meeting import Meeting
 from meeting_transcriber.transcription import checkpoint, decoding, transcribe
@@ -26,14 +26,53 @@ class Control(unittest.TestCase):
             with self.assertRaises(control.Stopped) as cm:
                 control.check()
             self.assertEqual(cm.exception.reason, "pause")
-            c.locked = True  # saving the files
-            control.check()
             c2 = control.JobControl()
-            c2.locked = True
+            self.assertTrue(c2.start_saving())  # saving the files
+            control.bind(c2)
+            control.check()  # (does not stop while saving)
             self.assertFalse(c2.stop("cancel"))  # too late
+            self.assertIsNone(c2.reason)
         finally:
             control.bind(None)
         control.check()  # outside a job: nothing
+
+    def test_a_stop_asked_for_before_saving_wins_over_saving(self):
+        c = control.JobControl()
+        self.assertTrue(c.stop("pause"))
+        self.assertFalse(c.start_saving())  # (before, both could happen: the panel said "Pausing…" and the job finished anyway)
+        self.assertFalse(c.locked)
+        with self.assertRaises(control.Stopped):
+            c.check()
+
+    def test_a_pause_can_become_a_cancel(self):
+        c = control.JobControl()
+        self.assertTrue(c.stop("pause"))
+        self.assertTrue(c.stop("cancel"))
+        with self.assertRaises(control.Stopped) as cm:
+            c.check()
+        self.assertEqual(cm.exception.reason, "cancel")
+
+    def test_stop_and_save_racing_from_two_threads_never_both_win(self):
+        import threading
+
+        for _ in range(300):
+            c, go = control.JobControl(), threading.Barrier(2)
+            won = {}
+
+            def ask():
+                go.wait()
+                won["stop"] = c.stop("cancel")
+
+            def save():
+                go.wait()
+                won["save"] = c.start_saving()
+
+            ts = [threading.Thread(target=ask), threading.Thread(target=save)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            self.assertNotEqual(won["stop"], won["save"])  # exactly one
 
 
 class Checkpoint(unittest.TestCase):
@@ -123,7 +162,8 @@ class Speakers(unittest.TestCase):
         out = transcribe.tell_speakers_apart(segs, np.zeros(10), 0.0, "Others", Settings(), said.append, notes)
         self.assertEqual(out, segs)
         self.assertTrue(notes and "no models" in notes[0])
-        self.assertTrue(said and said[0].startswith(progress.SPEAKERS_FAILED))
+        self.assertTrue(said and isinstance(said[0], progress.SpeakersFailed) and "no models" in said[0].reason)
+        self.assertTrue(str(said[0]).startswith("Speakers were not told apart: "))
 
 
 class ClaudeProcess(unittest.TestCase):
@@ -158,6 +198,7 @@ class WhenText(unittest.TestCase):
     def test_a_job_keeps_its_time_after_the_folder_is_renamed(self):
         t = Tracker(("Me", "Others"))
         i = t.add(Path("/m/2026-10-29_1620"), summarize=True)
+        t.begin(i)
         t.finish(i, Path("/m/2026-10-29_1620 - Weekly sync"), Path("/m/2026-10-29_1620 - Weekly sync/summary.md"))
         j = t.snapshot()[0]
         self.assertEqual((j["name"], j["when"]), ("Weekly sync", "Thu, Oct 29, 2026 · 16:20"))
@@ -228,6 +269,7 @@ class JobStates(unittest.TestCase):
         c = t.add(Path("/m/2026-10-29_1200"), summarize=True)
         d = t.add(Path("/m/2026-10-29_1300"), summarize=True)
         t.begin(a)
+        t.begin(b)
         t.finish(b, Path("/m/x"), Path("/m/x/summary.md"))
         t.fail(c, "boom")
         t.dismiss(a)  # running: stays

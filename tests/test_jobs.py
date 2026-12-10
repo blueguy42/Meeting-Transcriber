@@ -1,26 +1,27 @@
 import unittest
 from pathlib import Path
 
-from meeting_transcriber.processing import progress
-from meeting_transcriber.processing.jobs import Tracker, display_name
+from meeting_transcriber.core import progress
+from meeting_transcriber.processing.jobs import reading, Tracker, display_name
 
 
 class ProgressMessages(unittest.TestCase):
     def test_roundtrip(self):
         labels = ["Me", "Others"]
-        self.assertEqual(progress.parse(progress.transcribing("Me", 0.62), labels), {"kind": "transcribing", "label": "Me", "fraction": 0.62})
-        self.assertEqual(progress.parse(progress.transcribing("Others", bursts=14), labels)["fraction"], None)
-        self.assertEqual(progress.parse(progress.SUMMARIZING, labels), {"kind": "summarizing"})
-        self.assertEqual(progress.parse(progress.DOCX, labels), {"kind": "docx"})
-        self.assertEqual(progress.parse(progress.diarizing(40), labels), {"kind": "diarizing", "fraction": 0.4, "note": ""})
-        self.assertEqual(progress.parse(progress.MATCHING_VOICES, labels)["note"], "Matching voices")
-        self.assertEqual(progress.parse(progress.downloading_model(2), labels)["note"], "Downloading model 2 of 2")
-        self.assertEqual(progress.parse(progress.speakers_found("Others", 2), labels), {"kind": "diarized", "failed": False})
-        self.assertEqual(progress.parse(progress.speakers_found("Others", 1), labels), {"kind": "diarized", "failed": False})
-        self.assertEqual(progress.parse(progress.SPEAKERS_FAILED + "no models", labels), {"kind": "diarized", "failed": True})
-        self.assertIsNone(progress.parse("Found 2 Nobody speaker(s)", labels))
-        self.assertEqual(progress.parse(progress.reading_documents(3, 5), labels), {"kind": "readdocs", "done": 3, "total": 5})
-        self.assertIsNone(progress.parse("Transcribing Nobody… 5%", labels))
+        self.assertEqual(reading(progress.transcribing("Me", 0.62), labels), {"kind": "transcribing", "label": "Me", "fraction": 0.62})
+        self.assertEqual(reading(progress.transcribing("Others", bursts=14), labels)["fraction"], None)
+        self.assertEqual(reading(progress.SUMMARIZING, labels), {"kind": "summarizing"})
+        self.assertEqual(reading(progress.DOCX, labels), {"kind": "docx"})
+        self.assertEqual(reading(progress.diarizing(40), labels), {"kind": "diarizing", "fraction": 0.4, "note": ""})
+        self.assertEqual(reading(progress.MATCHING_VOICES, labels)["note"], "Matching voices")
+        self.assertEqual(reading(progress.downloading_model(2), labels)["note"], "Downloading model 2 of 2")
+        self.assertEqual(reading(progress.speakers_found("Others", 2), labels), {"kind": "diarized", "failed": False})
+        self.assertEqual(reading(progress.speakers_found("Others", 1), labels), {"kind": "diarized", "failed": False})
+        self.assertEqual(reading(progress.speakers_failed("no models"), labels), {"kind": "diarized", "failed": True})
+        self.assertIsNone(reading(progress.speakers_found("Nobody", 2), labels))
+        self.assertEqual(reading(progress.reading_documents(3, 5), labels), {"kind": "readdocs", "done": 3, "total": 5})
+        self.assertIsNone(reading(progress.transcribing("Nobody", 0.05), labels))
+        self.assertIsNone(reading(progress.event("Transcribing Me… 5%"), labels))  # (a text is only shown: the wording means nothing)
 
 
 class Hotkeys(unittest.TestCase):
@@ -99,7 +100,7 @@ class Flow(unittest.TestCase):
         i = t.add(Path("/m/2026-10-20_1800"), summarize=True)
         t.begin(i)
         kids = lambda: t.snapshot()[0]["steps"][1]["children"]
-        self.assertEqual(progress.parse(progress.downloading_whisper(412), ["Me", "Others"]), {"kind": "whisper", "mb": 412})
+        self.assertEqual(reading(progress.downloading_whisper(412), ["Me", "Others"]), {"kind": "whisper", "mb": 412})
         t.feed(i, progress.downloading_whisper(0))
         t.feed(i, progress.downloading_whisper(412))
         self.assertEqual([(c["label"], c["state"], c["sub"]) for c in kids()],
@@ -142,7 +143,7 @@ class Flow(unittest.TestCase):
         self.assertEqual([s["key"] for s in t.snapshot()[0]["steps"]], ["recorded", "transcribe", "naming", "summarize", "save"])
         t.begin(i)
         t.feed(i, progress.transcribing("Me", 0.5))
-        self.assertEqual(progress.parse(progress.NAMING, ["Me", "Others"]), {"kind": "naming"})
+        self.assertEqual(reading(progress.NAMING, ["Me", "Others"]), {"kind": "naming"})
         t.feed(i, progress.NAMING)
         snap = t.snapshot()[0]
         self.assertEqual((snap["stage"], [s["state"] for s in snap["steps"]]), ("naming", ["done", "done", "now", "todo", "todo"]))
@@ -163,6 +164,78 @@ class Flow(unittest.TestCase):
         self.assertEqual([s["key"] for s in t.snapshot()[0]["steps"]], ["naming"])
         t.finish(i, Path("/m/2026-10-20_1500"), Path("/m/2026-10-20_1500/transcript.md"))
         self.assertEqual(t.snapshot()[0]["state"], "done")
+
+
+class StateTable(unittest.TestCase):
+    """A job's state changes only along jobs.NEXT; a request that comes too late (the job moved on) is refused, not applied."""
+
+    def setUp(self):
+        self.t = Tracker(("Me", "Others"))
+        self.id = self.t.add(Path("/m/2026-10-20_1402"), summarize=False)
+
+    def state(self):
+        return self.t.job(self.id)["state"]
+
+    def test_the_normal_path(self):
+        self.assertTrue(self.t.begin(self.id))
+        self.assertTrue(self.t.pause(self.id))
+        self.assertTrue(self.t.resume(self.id))
+        self.assertEqual(self.state(), "queued")
+        self.assertTrue(self.t.begin(self.id))
+        self.assertTrue(self.t.finish(self.id, Path("/m/2026-10-20_1402"), Path("/m/x.docx")))
+        self.assertEqual(self.state(), "done")
+
+    def test_late_requests_are_refused_and_change_nothing(self):
+        with self.assertLogs("meeting_transcriber.processing.jobs", "WARNING"):
+            self.assertFalse(self.t.pause(self.id))  # not running yet
+        self.assertEqual(self.state(), "queued")
+        self.t.begin(self.id)
+        self.t.finish(self.id, Path("/m/2026-10-20_1402"), Path("/m/x.docx"))
+        for late in (lambda: self.t.cancel(self.id), lambda: self.t.fail(self.id, "x"), lambda: self.t.begin(self.id),
+                     lambda: self.t.resume(self.id)):
+            with self.assertLogs("meeting_transcriber.processing.jobs", "WARNING"):
+                self.assertFalse(late())
+            self.assertEqual(self.state(), "done")
+
+    def test_a_cancelled_job_cannot_start(self):
+        self.assertTrue(self.t.cancel(self.id))
+        with self.assertLogs("meeting_transcriber.processing.jobs", "WARNING"):
+            self.assertFalse(self.t.begin(self.id))
+        self.assertEqual(self.state(), "cancelled")
+
+    def test_every_state_is_in_the_table(self):
+        from meeting_transcriber.processing.jobs import NEXT, JobState
+
+        self.assertEqual(set(NEXT), set(JobState))
+        self.assertTrue(all(to <= set(JobState) for to in NEXT.values()))
+
+
+class EachJobKeepsItsLabels(unittest.TestCase):
+    """A job reads its progress reports with the speaker labels it was queued with, even when another job (or a change in
+    Settings) uses other labels meanwhile."""
+
+    def test_two_jobs_with_different_labels(self):
+        t = Tracker(("Me", "Others"))
+        first = t.add(Path("/m/2026-10-20_1402"), summarize=False, labels=("Saya", "Lainnya"))
+        second = t.add(Path("/m/2026-10-21_0900"), summarize=False, labels=("Me", "Others"))
+        t.begin(first)
+        t.feed(first, progress.transcribing("Saya", 1.0))
+        t.feed(first, progress.transcribing("Lainnya", 0.5))
+        job = next(j for j in t.snapshot() if j["id"] == first)
+        kids = job["steps"][1]["children"]
+        self.assertEqual([(c["key"], c["label"], c["state"], c["sub"]) for c in kids],
+                         [("Saya", "Your mic", "done", ""), ("Lainnya", "System audio", "now", "50%")])
+        t.begin(second)
+        t.feed(second, progress.transcribing("Me", 0.25))
+        job = next(j for j in t.snapshot() if j["id"] == second)
+        self.assertEqual([(c["key"], c["sub"]) for c in job["steps"][1]["children"]], [("Me", "25%"), ("Others", "Waiting")])
+
+    def test_a_job_added_without_labels_uses_the_list_default(self):
+        t = Tracker(("Me", "Others"))
+        job = t.add(Path("/m/2026-10-20_1402"), summarize=False)
+        t.begin(job)
+        t.feed(job, progress.transcribing("Me", 0.4))
+        self.assertEqual(t.snapshot()[0]["steps"][1]["children"][0]["sub"], "40%")
 
 
 if __name__ == "__main__":

@@ -3,7 +3,8 @@
 import unittest
 from pathlib import Path
 
-from meeting_transcriber.processing import estimate, progress
+from meeting_transcriber.core import progress
+from meeting_transcriber.processing import estimate
 from meeting_transcriber.processing.jobs import CREEP_LIMIT, Tracker
 
 LABELS = ("Me", "Others")
@@ -34,7 +35,9 @@ class Shares(unittest.TestCase):
         return self.t.snapshot()[0]["progress"]
 
     def test_the_speech_found_is_read_back(self):
-        self.assertEqual(progress.parse(progress.speech_found({"Me": 0, "Others": 237}), list(LABELS)), {"kind": "speech", "bursts": {"Me": 0, "Others": 237}})
+        from meeting_transcriber.processing.jobs import reading
+
+        self.assertEqual(reading(progress.speech_found({"Me": 0, "Others": 237}), list(LABELS)), {"kind": "speech", "bursts": {"Me": 0, "Others": 237}})
 
     def test_a_muted_microphone_gets_no_share(self):
         self.start()

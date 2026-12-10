@@ -10,8 +10,8 @@ from ..settings.model import Settings
 from ..summary.name_speakers import name_speakers
 from ..summary.summarize import summarize_meeting
 from ..transcription import transcribe_meeting
-from .control import Stopped
-from .progress import DOCX, NAMING, NAMING_SKIPPED, SUMMARIZING
+from ..core.control import Stopped
+from ..core.progress import audio_compression, DOCX, NAMING, naming_skipped, Note, SUMMARIZING
 
 UNTITLED = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{4}(-\d+)?$")  # e.g. 2026-10-07_1030
 
@@ -20,7 +20,7 @@ def process(meeting: Meeting, cfg: Settings, prompt_name: str | None = None, pro
     """transcribe -> (optionally) summarize -> .docx -> name the folder. Returns (the meeting, the best file)."""
     transcript = transcribe_meeting(meeting, cfg, progress)
     for note in compress_meeting(meeting, cfg.compress_audio):
-        progress(f"Audio compression: {note}")
+        progress(audio_compression(note))
     name_the_speakers(meeting, cfg, progress)
     if not cfg.auto_summarize:
         return meeting, transcript
@@ -44,9 +44,15 @@ def after_transcript(meeting: Meeting, cfg: Settings, prompt_name: str | None = 
     return finish(meeting, cfg, summarize_meeting(meeting, cfg, prompt_name), progress)
 
 
+def naming_possible(cfg: Settings) -> bool:
+    """Can Claude name the speakers at all: it is on, the other people are told apart, Claude Code is there. (Before a
+    transcript is written this is all that is known, e.g. when a job is queued.)"""
+    return bool(cfg.name_speakers and cfg.diarize and config.find_claude(cfg))
+
+
 def naming_wanted(meeting: Meeting, cfg: Settings) -> bool:
-    """Is it worth asking Claude for the speakers' names: it is on, the other people were told apart, Claude Code is there."""
-    return bool(cfg.name_speakers and cfg.diarize and config.find_claude(cfg) and speakers.raw_labels(meeting, cfg))
+    """Is it worth asking Claude for the speakers' names: naming is possible and the transcript has other speakers to name."""
+    return naming_possible(cfg) and bool(speakers.raw_labels(meeting, cfg))
 
 
 def name_the_speakers(meeting: Meeting, cfg: Settings, progress=print) -> None:
@@ -61,7 +67,7 @@ def name_the_speakers(meeting: Meeting, cfg: Settings, progress=print) -> None:
     except Stopped:
         raise
     except Exception as e:
-        progress(f"{NAMING_SKIPPED}{str(e)[:120]}")
+        progress(naming_skipped(str(e)[:120]))
 
 
 def transcribe_existing(meeting: Meeting, cfg: Settings, prompt_name: str | None = None, progress=print) -> tuple[Meeting, Path]:
@@ -78,7 +84,7 @@ def summarize_existing(meeting: Meeting, cfg: Settings, prompt_name: str | None 
     if not meeting.has_transcript:
         transcribe_meeting(meeting, cfg, progress)
         for note in compress_meeting(meeting, cfg.compress_audio):
-            progress(f"Audio compression: {note}")
+            progress(audio_compression(note))
         name_the_speakers(meeting, cfg, progress)
     progress(SUMMARIZING)
     return finish(meeting, cfg, summarize_meeting(meeting, cfg, prompt_name), progress)
@@ -102,14 +108,22 @@ def make_docx(meeting: Meeting, cfg: Settings, summary: Path, progress=print) ->
 
         return export_docx(meeting, summary)
     except Exception as e:
-        progress(f"Word export failed (Markdown summary kept): {str(e)[:120]}")
+        progress(Note(f"Word export failed (Markdown summary kept): {str(e)[:120]}", is_problem=True))
         return None
 
 
+# Names Windows keeps for devices, whatever the extension ("CON", "nul.txt", "COM1"): a file or folder cannot have one.
+_RESERVED = re.compile(r"(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(\..*)?", re.I)
+
+
 def clean_title(raw: str, limit: int = 60) -> str:
-    t = re.sub(r"[\\/:*?\"<>|\x00-\x1f]", " ", raw)  # characters Finder/Windows/Drive dislike
+    """A summary's title made safe as (part of) a file or folder name on macOS, Windows and cloud drives: no characters they
+    refuse, no leading or trailing dots, dashes or spaces, at most `limit` characters, and not a name Windows keeps for
+    devices. "" when nothing usable is left (the folder then keeps its date-only name)."""
+    t = re.sub(r"[\\/:*?\"<>|\x00-\x1f\x7f]", " ", raw)  # characters Finder/Windows/Drive dislike
     t = re.sub(r"\s+", " ", t).strip(" .-")
-    return t[:limit].rstrip(" .-")
+    t = t[:limit].rstrip(" .-")
+    return "" if _RESERVED.fullmatch(t) else t
 
 
 def rename_with_title(meeting: Meeting, summary: Path) -> Meeting:
@@ -117,7 +131,7 @@ def rename_with_title(meeting: Meeting, summary: Path) -> Meeting:
     names the folder; re-summarizing with another style never renames it again."""
     if not UNTITLED.match(meeting.name):
         return meeting
-    m = re.search(r"^#\s+(.+)$", summary.read_text(), flags=re.M)
+    m = re.search(r"^#\s+(.+)$", summary.read_text(encoding="utf-8"), flags=re.M)
     title = clean_title(m.group(1)) if m else ""
     if not title:
         return meeting
