@@ -9,28 +9,34 @@ holds up from a 2-minute call to a 1-hour one.
 The models run in a separate process (diarize_worker.py), so that the app stays responsive while they work.
 """
 
+import hashlib
 import json
 import os
 import queue
-import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 from pathlib import Path
 
 import numpy as np
 
-from ..processing import control
-from ..processing.progress import diarizing, downloading_model, MATCHING_VOICES
+from ..core import control
+from ..core.progress import diarizing, downloading_model, MATCHING_VOICES
 from ..settings import config
 
 SR = 16000
-SEG_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
-EMB_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
 SEG_FILE, EMB_FILE = "pyannote-segmentation-3-0.onnx", "3dspeaker-campplus-zh-en.onnx"
-EMB_BYTES = 28_281_164  # a truncated download must not be used as a model
+# The exact model files the speaker settings below were tuned on, from the sherpa-onnx author's Hugging Face mirror at a
+# fixed commit (a later upload of the same name is a different model). A file whose SHA-256 differs is never used.
+MODELS = {
+    SEG_FILE: ("https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/"
+               "9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx",
+               "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079"),
+    EMB_FILE: ("https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/"
+               "0743f301363dec56491a490f6d6cbc9d67f9a3bf/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+               "aa3cfc16963a10586a9393f5035d6d6b57e98d358b347f80c2a30bf4f00ceba2"),
+}
 
 FINE_THRESHOLD = 0.5  # sherpa's own clustering, set low so it over-splits instead of merging two people
 MERGE_DISTANCE = 0.30  # used when a meeting shows no clear gap (see automatic_distance): the same voice merges below ~0.2, two voices are usually above ~0.3
@@ -53,40 +59,42 @@ def available() -> bool:
     return True
 
 
-def _download(url: str, dest: Path) -> None:
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _download(url: str, sha256: str, dest: Path) -> None:
+    """`url` into `dest`, over HTTPS only (redirects included), and only if its SHA-256 is `sha256`."""
     tmp = dest.with_suffix(dest.suffix + ".part")
     try:
-        subprocess.run(["curl", "-fsSL", "--retry", "2", "-o", str(tmp), url], check=True, capture_output=True, timeout=600)
+        subprocess.run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "2", "-o", str(tmp), url],
+                       check=True, capture_output=True, timeout=600)
+        if _sha256(tmp) != sha256:
+            raise RuntimeError("the downloaded speaker model is not the expected file (its checksum differs)")
         tmp.replace(dest)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, FileNotFoundError) as e:
-        tmp.unlink(missing_ok=True)
         raise RuntimeError(f"could not download the speaker models ({type(e).__name__}); check your internet connection") from e
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def ensure_models(progress=lambda msg: None) -> tuple[Path, Path]:
-    """The two model files, downloaded on first use (about 35 MB in total)."""
+    """The two model files, downloaded on first use (about 35 MB in total). A file that is missing, incomplete or not
+    the expected one is downloaded again."""
     d = models_dir()
     d.mkdir(parents=True, exist_ok=True)
-    seg, emb = d / SEG_FILE, d / EMB_FILE
-    if not seg.exists():
-        progress(downloading_model(1))
-        with tempfile.TemporaryDirectory() as t:
-            archive = Path(t) / "seg.tar.bz2"
-            _download(SEG_URL, archive)
-            with tarfile.open(archive) as tar:
-                member = next((m for m in tar.getmembers() if m.isfile() and m.name.endswith("/model.onnx")), None)
-                if member is None:
-                    raise RuntimeError("the speaker segmentation download was not what was expected")
-                with tar.extractfile(member) as src, open(seg.with_suffix(".part"), "wb") as out:
-                    shutil.copyfileobj(src, out)
-            seg.with_suffix(".part").replace(seg)
-    if not emb.exists() or emb.stat().st_size != EMB_BYTES:
-        progress(downloading_model(2))
-        _download(EMB_URL, emb)
-        if emb.stat().st_size != EMB_BYTES:
-            emb.unlink(missing_ok=True)
-            raise RuntimeError("the speaker model download was incomplete")
-    return seg, emb
+    for n, name in enumerate((SEG_FILE, EMB_FILE), 1):
+        url, sha256 = MODELS[name]
+        path = d / name
+        if path.is_file() and _sha256(path) == sha256:
+            continue
+        progress(downloading_model(n))
+        _download(url, sha256, path)
+    return d / SEG_FILE, d / EMB_FILE
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -226,11 +234,9 @@ def run_models(audio: np.ndarray, seg_model: str, emb_model: str, threads: int, 
 def separate(audio: np.ndarray, seg_model: Path, emb_model: Path, threads: int, progress) -> tuple[list, dict]:
     """run_models in a process of its own. Its progress is passed on, and a pause or cancel (control.Stopped, raised here or by
     `progress`) ends it at once."""
-    src = str(Path(__file__).resolve().parents[2])
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH")) if p)}
     with tempfile.TemporaryFile() as errors:
         worker = subprocess.Popen([sys.executable, "-m", WORKER, str(seg_model), str(emb_model), str(threads)],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, env=env)
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors)
         lines: queue.Queue = queue.Queue()
 
         def send():

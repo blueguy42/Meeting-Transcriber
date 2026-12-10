@@ -7,6 +7,7 @@ from pathlib import Path
 from AppKit import NSCursor, NSEvent, NSScreen, NSWorkspace
 from Foundation import NSMakePoint, NSMakeRect, NSRunLoop, NSRunLoopCommonModes, NSTimer
 
+from ..core import fileio
 from ..settings import config
 from .constants import GAP, MARGIN, MOVE_MASK, OPS, POPUP_PAD, STATUS_LEVEL
 from .docs import DocsPopup
@@ -210,6 +211,7 @@ class Bar:
         try:
             return bool(NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion())
         except Exception:
+            log.debug("Could not read the Reduce Motion setting; animating", exc_info=True)
             return False
 
     def end_slide(self) -> None:
@@ -285,7 +287,7 @@ class Bar:
 
     def _load(self) -> None:
         try:
-            d = json.loads(self._file().read_text())
+            d = json.loads(self._file().read_text(encoding="utf-8"))
             self.side = d["side"] if d.get("side") in ("left", "right") else "right"
             self.top = float(d["top"]) if d.get("top") is not None else None
             self.screen_id = d.get("display")
@@ -293,13 +295,13 @@ class Bar:
             if d.get("notes_w") and d.get("notes_h"):
                 self.notes.card = (float(d["notes_w"]), float(d["notes_h"]))
         except Exception:
-            pass
+            log.warning("Could not read where the bar was left; it starts in its default place", exc_info=True)
 
     def save(self) -> None:
         try:
             card = self.notes.card or (None, None)
-            self._file().write_text(json.dumps({"side": self.side, "top": self.top, "display": self.screen_id, "hidden": self.hidden,
-                                                "notes_w": card[0], "notes_h": card[1]}))
+            fileio.write_json(self._file(), {"side": self.side, "top": self.top, "display": self.screen_id, "hidden": self.hidden,
+                                             "notes_w": card[0], "notes_h": card[1]})
         except OSError:
             pass
 

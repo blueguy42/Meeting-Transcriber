@@ -21,15 +21,25 @@ class Model(unittest.TestCase):
         self.assertEqual(Settings(meetings_dir="~/Documents/Meetings").meetings_dir, Path.home() / "Documents" / "Meetings")
         self.assertIsInstance(Settings.from_toml({"meetings_dir": "~/x"}).meetings_dir, Path)
 
-    def test_lists_are_not_shared_between_instances(self):
-        a, b = Settings(), Settings()
-        a.vocabulary.append("Budi")
-        self.assertEqual(b.vocabulary, [])
+    def test_a_snapshot_cannot_be_changed(self):
+        import dataclasses
+
+        groups = [{"name": "A", "on": True, "words": ["Budi"]}]
+        s = Settings(vocabulary=["Budi"], word_groups=groups)
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            s.my_label = "Saya"
+        with self.assertRaises(AttributeError):
+            s.vocabulary.append("Dina")
+        with self.assertRaises(AttributeError):
+            s.word_groups[0]["words"].append("Dina")
+        groups[0]["words"].append("Dina")  # (changing the list it was made from does not reach it either)
+        self.assertEqual(s.word_groups, ({"name": "A", "on": True, "words": ("Budi",)},))
+        self.assertEqual(Settings().vocabulary, ())
 
     def test_replace_changes_a_copy(self):
         a = Settings()
         b = a.replace(vocabulary=["Budi"], model="x/y")
-        self.assertEqual((a.vocabulary, b.vocabulary, b.model), ([], ["Budi"], "x/y"))
+        self.assertEqual((a.vocabulary, b.vocabulary, b.model), ((), ("Budi",), "x/y"))
 
     def test_every_setting_the_window_edits_exists(self):
         names = set(Settings().to_dict())

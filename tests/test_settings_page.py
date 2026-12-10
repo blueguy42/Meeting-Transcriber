@@ -1,6 +1,7 @@
 """Word groups (config file, validation, the settings page), the Claude model choice and what needs a restart."""
 
 import json
+import os
 import sys
 import tempfile
 import tomllib
@@ -17,6 +18,10 @@ from meeting_transcriber.settings import api, claude_models, config
 from meeting_transcriber.settings.model import Settings
 
 
+GUI_TIER = unittest.skipUnless(os.environ.get("MT_GUI_TESTS") == "1",
+                               "drives real windows or WebKit views; set MT_GUI_TESTS=1 to run (needs a logged-in Mac)")
+
+
 class InAFolder(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -31,13 +36,13 @@ class WordGroups(InAFolder):
     def test_a_plain_list_from_before_becomes_one_ticked_group(self):
         self.file.write_text('vocabulary = ["Budi", "Dina"]\n')
         cfg = config.load()
-        self.assertEqual(cfg.word_groups, [{"name": "My words", "on": True, "words": ["Budi", "Dina"]}])
-        self.assertEqual(cfg.vocabulary, ["Budi", "Dina"])
+        self.assertEqual(cfg.word_groups, ({"name": "My words", "on": True, "words": ("Budi", "Dina")},))
+        self.assertEqual(cfg.vocabulary, ("Budi", "Dina"))
 
     def test_the_words_in_use_are_those_of_the_ticked_groups_each_once(self):
         s = Settings.from_toml({"word_groups": [{"name": "A", "on": True, "words": ["x", "y"]}, {"name": "B", "on": False, "words": ["z"]},
                                                 {"name": "C", "on": True, "words": ["y", "w"]}], "vocabulary": ["old"]})
-        self.assertEqual(s.vocabulary, ["x", "y", "w"])
+        self.assertEqual(s.vocabulary, ("x", "y", "w"))
 
     def test_saving_groups_writes_them_and_removes_the_old_list_even_over_several_lines(self):
         self.file.write_text('# mine\nlanguage = "en"\nvocabulary = [\n  "Budi",\n  "Dina",\n]\nmodel = "a/b"\n')
@@ -48,7 +53,7 @@ class WordGroups(InAFolder):
         self.assertNotIn("vocabulary", data)
         self.assertEqual((data["word_groups"], data["language"], data["model"]), (groups, "en", "a/b"))
         self.assertIn("# mine", text)
-        self.assertEqual(config.load().vocabulary, ["Budi", "Rina"])
+        self.assertEqual(config.load().vocabulary, ("Budi", "Rina"))
 
     def test_bad_groups_are_refused_and_words_are_tidied(self):
         ok = api._check("word_groups", [{"name": " A ", "on": True, "words": [" x ", "x", "y"]}])
@@ -115,7 +120,7 @@ print(json.dumps({{"type": "control_response", "response": {{"response": {{"mode
             api.models()
 
     def test_the_window_answers_once_claude_code_has(self):
-        from meeting_transcriber.settings import window
+        from meeting_transcriber.app import settings_window as window
 
         shown, replies = window.SettingsWindow(), []
         shown._reply = lambda *a: replies.append(a)
@@ -132,6 +137,7 @@ print(json.dumps({{"type": "control_response", "response": {{"response": {{"mode
         self.assertEqual(config.load().claude_model, "opus[1m]")
 
 
+@GUI_TIER
 class Page(InAFolder):
     @classmethod
     def setUpClass(cls):
@@ -169,6 +175,21 @@ class Page(InAFolder):
         got = self.collect()
         self.assertEqual(got["word_groups"], [{"name": "My words", "on": True, "words": ["Budi", "Dina"]}])
         api.save_values(got)  # everything the page sends is accepted
+
+    def test_a_settings_file_with_an_error_is_said_on_the_page_until_it_is_fixed(self):
+        self.file.write_text('my_label = "Me\n', encoding="utf-8")
+        with mock.patch.object(api, "claude_default", return_value="haiku"):
+            self.js(f"render({json.dumps(api.snapshot())})")
+        status = self.js("document.getElementById('status').textContent")
+        self.assertIn("config.toml has an error, line 1", status)
+        self.assertIn("The settings shown are the defaults", status)
+        self.assertEqual(self.js("document.getElementById('status').className"), "err")
+        self.assertEqual(self.collect()["my_label"], config.defaults().my_label)
+        self.file.write_text('my_label = "Mine"\n', encoding="utf-8")  # fixed by hand; Settings opened again
+        with mock.patch.object(api, "claude_default", return_value="haiku"):
+            self.js(f"render({json.dumps(api.snapshot())})")
+        self.assertEqual(self.js("document.getElementById('status').textContent"), "")
+        self.assertEqual(self.collect()["my_label"], "Mine")
 
     def test_words_are_added_removed_and_counted_even_before_enter(self):
         self.js("document.querySelector('.gh button').click()")

@@ -7,10 +7,10 @@ line came from, so two speakers given one name stay two and a name can be taken 
 """
 
 import hashlib
-import os
 import re
 from pathlib import Path
 
+from ..core import fileio
 from ..settings.model import Settings
 from . import numbering, speaker_store as store
 from .meeting import Meeting
@@ -50,7 +50,7 @@ def lines(meeting: Meeting) -> list[tuple[float, str, str]]:
     """The spoken lines of the transcript: (seconds, speaker, text)."""
     if not meeting.has_transcript:
         return []
-    return [p for p in map(parse_line, meeting.transcript_file.read_text().splitlines()) if p]
+    return [p for p in map(parse_line, meeting.transcript_file.read_text(encoding="utf-8").splitlines()) if p]
 
 
 def saved(meeting: Meeting) -> dict:
@@ -131,7 +131,7 @@ def _rewrite(meeting: Meeting, labels: list[str | None], names: dict, fallback: 
     raw label is not known), keeping every timestamp. The file is replaced in one step."""
     path = meeting.transcript_file
     out, n = [], 0
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         p = LINE.match(line)
         if p:
             raw, speaker = labels[n], p.group(6)
@@ -139,9 +139,7 @@ def _rewrite(meeting: Meeting, labels: list[str | None], names: dict, fallback: 
             new = shown_name(names, raw) if raw else fallback.get(speaker, speaker)
             line = f"{p.group(1)} {new}: {p.group(7)}"  # (the time is kept as it was written)
         out.append(line)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text("\n".join(out) + "\n")
-    os.replace(tmp, path)
+    fileio.write_text(path, "\n".join(out) + "\n")
 
 
 def clean_name(raw: str, cfg: Settings) -> str:

@@ -8,28 +8,29 @@ version = "1.0"
 description = "Records meetings from a floating bar, transcribes them on your Mac and summarizes them with Claude."
 requires-python = ">=3.11"
 dependencies = [
-    "mlx-whisper",
+    # The speech model (MLX) and the macOS frameworks are installed on macOS only; the rest is portable.
+    "mlx-whisper; sys_platform == 'darwin'",
     "numpy",
     "sherpa-onnx",
     "sounddevice",
-    "pyobjc-framework-Quartz",
-    "Pillow",
+    "pyobjc-framework-Quartz; sys_platform == 'darwin'",
+    "Pillow>=13.0.0",  # older versions have known memory-safety bugs in their image decoders
     "mcp>=2",
     "pypandoc_binary",
-    "pyobjc-framework-WebKit",
-    "pyobjc-framework-AVFoundation",
-    "pyobjc-framework-Vision",
-    "pyobjc-framework-ApplicationServices",
+    "pyobjc-framework-WebKit; sys_platform == 'darwin'",
+    "pyobjc-framework-AVFoundation; sys_platform == 'darwin'",
+    "pyobjc-framework-Vision; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices; sys_platform == 'darwin'",
     "python-pptx",
     "openpyxl",
 ]
 
 [project.scripts]
-meeting-transcriber = "meeting_transcriber.app:main"
+meeting-transcriber = "meeting_transcriber.app.app:main"
 meeting-transcriber-cli = "meeting_transcriber.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-meeting_transcriber = ["web/**/*.html", "web/**/*.css", "web/**/*.js"]
+meeting_transcriber = ["web/**/*.html", "web/**/*.css", "web/**/*.js", "resources/**/*"]

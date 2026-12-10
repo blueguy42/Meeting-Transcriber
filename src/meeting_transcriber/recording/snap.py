@@ -8,6 +8,10 @@ Privacy & Security → Accessibility; without it you still get whole windows. Re
 the top left of the main display (what Quartz and Accessibility both use).
 """
 
+import logging
+
+log = logging.getLogger(__name__)
+
 DOCK_LAYER, MENU_BAR_LAYER = 20, 24
 MIN_BOX = 12.0  # smaller boxes are not worth snapping to
 MAX_DEPTH = 12  # how many levels up from the part under the pointer
@@ -68,6 +72,7 @@ def accessible() -> bool:
 
         return bool(A.AXIsProcessTrusted())
     except Exception:
+        log.debug("Could not ask whether the app may use Accessibility", exc_info=True)
         return False
 
 
@@ -94,6 +99,7 @@ def part_rects(pid: int, p) -> list[tuple]:
             el = parent
         return rects
     except Exception:
+        log.debug("Could not read the window under the mouse", exc_info=True)
         return []
 
 

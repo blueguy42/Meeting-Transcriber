@@ -1,16 +1,15 @@
 """The permission flow: welcome, ask, explain a refusal, restart."""
 
 import logging
-import os
 import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
+from collections.abc import Callable
 
 from ..desktop import permissions
 from ..desktop.macos import alert, bring_to_front, notify, on_main
-from ..settings import config
+from ..platforms import app_bundle
 
 log = logging.getLogger(__name__)
 
@@ -18,8 +17,9 @@ log = logging.getLogger(__name__)
 class PermissionController:
     """Asking for the microphone and Screen Recording permissions, explaining a refusal, and restarting when macOS needs it."""
 
-    def __init__(self, app):
-        self.app = app
+    def __init__(self, *, recording: Callable[[], bool], busy: Callable[[], int], quit: Callable[[], None]):
+        """recording / busy: whether a meeting is being recorded / processed now (a restart asks first); quit: end the app."""
+        self._recording, self._busy, self._quit = recording, busy, quit
         self.awaiting_restart = False  # you were sent to System Settings: macOS only applies Screen Recording after a restart
         # Asking macOS which permissions are missing takes ~20 ms, and the bar needs the answer every second and on every
         # hover: on the main thread that was the lag. A background thread keeps the answer fresh instead.
@@ -101,17 +101,16 @@ class PermissionController:
 
     def restart(self):
         """Quit and start again (macOS only lets a running app use Screen Recording after a restart)."""
-        if self.app.rec.recording:
+        if self._recording():
             notify("Meeting Transcriber", "Stop the recording first", "Then click the restart button again.")
             return
-        if self.app.jobs.busy:  # restarting quits, so ask first, as the quit button does
+        if self._busy():  # restarting quits, so ask first, as the quit button does
             bring_to_front()
             if not alert("Restart Meeting Transcriber?", "A meeting is still being processed. Restarting now stops it; you can "
                          "summarize the meeting again later.", ok="Restart", cancel="Cancel"):
                 return
-        helper = os.environ.get("MT_HELPER", "")  # <App>.app/Contents/Resources/sck-audio when run as the app
-        bundle = Path(helper).parents[2] if helper.endswith(".app/Contents/Resources/sck-audio") else None
+        bundle = app_bundle()  # the .app when run as the app; from a terminal, the same Python starts it again
         again = ["/usr/bin/open", str(bundle)] if bundle else [sys.executable, "-m", "meeting_transcriber"]
         subprocess.Popen(["/bin/sh", "-c", 'sleep 1; exec "$@"', "sh", *again], start_new_session=True,
-                         cwd=str(config.PROJECT_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.app.quit()
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self._quit()

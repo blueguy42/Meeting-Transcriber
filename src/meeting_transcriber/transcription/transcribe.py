@@ -7,16 +7,17 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core import fileio
 from ..meetings import speakers
 from ..meetings.audio import find_track
 from ..meetings.meeting import Meeting
-from ..processing.control import Stopped
-from ..processing.progress import SPEAKERS_FAILED, speakers_found, speech_found, transcribing
+from ..core.control import Stopped
+from ..core.progress import speakers_failed, speakers_found, speech_found, transcribing
 from ..settings.model import Settings
 from .analysis import align, envelope, estimate_lags, FPS, is_echo, load_wav, muted_frames, SILENT_RMS, speech_regions, speech_threshold, SR, unmuted
 from .checkpoint import Checkpoint
 from .decoding import transcribe_regions
-from .models import ensure_model
+from .engine import engine_for
 from .segments import drop_echo, fmt_ts, label_speakers, merge_segments, mute_events, pause_events, title_terms
 
 
@@ -48,7 +49,7 @@ def tell_speakers_apart(segs: list, audio: np.ndarray, offset: float, others: st
     except Stopped:
         raise
     except Exception as e:  # never lose the transcript because speakers could not be separated
-        msg = f"{SPEAKERS_FAILED}{str(e)[:150]}"
+        msg = speakers_failed(str(e)[:150])
         notes.append(f"⚠ {msg}")
         progress(msg)
         return segs
@@ -57,7 +58,8 @@ def tell_speakers_apart(segs: list, audio: np.ndarray, offset: float, others: st
 def _transcribe_meeting(meeting: Meeting, cfg: Settings, progress, ck: Checkpoint) -> Path:
     meta = meeting.read_meta()
     mine, others = cfg.my_label, cfg.others_label
-    ensure_model(cfg.model, progress)
+    engine = engine_for(cfg)
+    engine.ensure_model(progress)
     tracks: dict[str, tuple[np.ndarray, float]] = {}
     notes: list[str] = []
     if not meta.get("complete", True):  # saved while recording, never finished: the app quit or crashed
@@ -80,7 +82,7 @@ def _transcribe_meeting(meeting: Meeting, cfg: Settings, progress, ck: Checkpoin
             tracks[label] = (audio, meta[key])
 
     known = {v.lower() for v in cfg.vocabulary}
-    cfg = cfg.replace(vocabulary=list(cfg.vocabulary) + [w for w in title_terms(meeting) if w.lower() not in known])
+    cfg = cfg.replace(vocabulary=(*cfg.vocabulary, *(w for w in title_terms(meeting) if w.lower() not in known)))
 
     envs = {label: envelope(audio) for label, (audio, _) in tracks.items()}
     thrs = {
@@ -111,6 +113,7 @@ def _transcribe_meeting(meeting: Meeting, cfg: Settings, progress, ck: Checkpoin
             env=envs[label],
             thr=thrs[label],
             ck=ck,
+            engine=engine,
         )
     segs[mine] = drop_echo(segs[mine], segs[others])
     if cfg.diarize and others in tracks and segs[others]:
@@ -132,8 +135,6 @@ def _transcribe_meeting(meeting: Meeting, cfg: Settings, progress, ck: Checkpoin
     out = meeting.new_transcript_file
     header = "".join(f"> {n}\n" for n in notes)
     text = (header + f"# Transcript ({datetime.fromisoformat(meta['started']):%A %Y-%m-%d %H:%M}, {meta['duration'] / 60:.0f} min)\n\n" + "\n".join(e[1] for e in events) + "\n")
-    tmp = out.with_suffix(".md.tmp")  # the old transcript, if any, is replaced in one step, only now that everything is done
-    tmp.write_text(text)
-    tmp.replace(out)
+    fileio.write_text(out, text)  # the old transcript, if any, is replaced in one step, only now that everything is done
     speakers.record_lines(meeting, cfg)  # which voice each line came from, before any name is written over the "Others N"
     return out

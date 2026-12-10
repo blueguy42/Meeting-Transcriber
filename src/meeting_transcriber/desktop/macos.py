@@ -1,6 +1,8 @@
 """Small macOS helpers every part of the app shares: the main thread, notifications, dialogs, timers and the app's own icon."""
 
+import json
 import logging
+import os
 
 from PyObjCTools import AppHelper
 
@@ -14,27 +16,28 @@ def on_main(fn, *args):
     AppHelper.callAfter(fn, *args)
 
 
+# Notifications are shown by the launcher (native/launcher), the process macOS knows as Meeting Transcriber: this Python
+# runs as Python.app, so a notification of its own would be shown, and asked for, as "Python". The launcher reads this
+# process's stdout; each notification is one JSON line there ({"notification": {"title", "subtitle", "body"}}), and anything
+# else written to stdout goes on to the log as before.
+LAUNCHER_ENV = "MT_NOTIFICATIONS"  # set to "launcher" by the launcher
+FIELD_MAX = 600  # characters per field: a line stays far below PIPE_BUF (4096 bytes), so each one is written in one piece
+
+
+def notification_line(title: str, subtitle: str, message: str = "") -> bytes:
+    fields = {"title": title, "subtitle": subtitle, "body": message}
+    return (json.dumps({"notification": {k: str(v)[:FIELD_MAX] for k, v in fields.items()}}, ensure_ascii=True) + "\n").encode()
+
+
 def notify(title, subtitle, message=""):
-    def show():
-        from Foundation import NSUserNotification, NSUserNotificationCenter
-
-        n = NSUserNotification.alloc().init()
-        n.setTitle_(title)
-        n.setSubtitle_(subtitle)
-        n.setInformativeText_(message)
-        icon = app_icon()
-        if icon is not None:
-            try:
-                n.setValue_forKey_(icon, "_identityImage")  # the logo instead of Python's rocket (a private key; ignored if it goes away)
-            except Exception:
-                pass
-        center = NSUserNotificationCenter.defaultUserNotificationCenter()
-        log.info("Notification: %s", f"{title}: {subtitle} {message}".strip())
-        if center is None:  # not running from an app bundle: the log is all we have
-            return
-        center.deliverNotification_(n)
-
-    on_main(show)
+    """Show a notification (through the launcher). Run from a terminal, without the launcher, it is only logged."""
+    log.info("Notification: %s", f"{title}: {subtitle} {message}".strip())
+    if os.environ.get(LAUNCHER_ENV) != "launcher":
+        return
+    try:
+        os.write(1, notification_line(title, subtitle, message))
+    except OSError:
+        log.warning("Could not hand a notification to the launcher", exc_info=True)
 
 
 def alert(title: str, message: str, ok: str = "OK", cancel: str | None = None, destructive_second: bool = False):
@@ -55,7 +58,7 @@ def alert(title: str, message: str, ok: str = "OK", cancel: str | None = None, d
         try:
             a.buttons()[1].setHasDestructiveAction_(True)
         except Exception:
-            pass
+            log.debug("Could not mark the alert's second button as destructive", exc_info=True)
         return "first" if a.runModal() == 1000 else "second"
     return a.runModal() == 1000  # NSAlertFirstButtonReturn
 

@@ -3,6 +3,8 @@
 import wave
 from pathlib import Path
 
+from ..core import fileio
+
 
 def make_resampler(src: int, dst: int):
     """Streaming linear resampler for mono int16 chunks (speech only, so no fancy filter)."""
@@ -36,10 +38,10 @@ def cut_wav(path: Path, first: float, spans: list) -> None:
                     cuts[-1][1] = max(cuts[-1][1], y)
                 else:
                     cuts.append([x, y])
-        if not cuts:
-            return
-        tmp = path.with_name(path.stem + ".cut.wav")
-        with wave.open(str(tmp), "wb") as w:
+    if not cuts:
+        return
+    with fileio.atomic_path(path) as tmp:  # (replaced only once both files are closed: Windows cannot replace an open file)
+        with wave.open(str(path), "rb") as r, wave.open(str(tmp), "wb") as w:
             w.setparams(params)
             pos = 0
             for x, y in [*cuts, [total, total]]:
@@ -52,4 +54,3 @@ def cut_wav(path: Path, first: float, spans: list) -> None:
                     w.writeframes(chunk)
                     left -= len(chunk) // (params.sampwidth * params.nchannels)
                 pos = y
-    tmp.replace(path)

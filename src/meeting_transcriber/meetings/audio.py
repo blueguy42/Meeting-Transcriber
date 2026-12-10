@@ -1,52 +1,42 @@
-"""Shrink recordings after transcription, using macOS's built-in `afconvert` (no extra install).
+"""Shrink recordings after transcription (the policy: which tracks, when, and only after checking the result).
 
-Recording stays WAV (survives a crash); once the transcript is safely saved, each track is
-compressed and the WAV is removed - but only after the compressed file is verified.
+Recording stays WAV (survives a crash); once the transcript is safely saved, each track is compressed and the WAV is
+removed - but only after the compressed file is verified. The tools that do the converting belong to the platform
+(platforms.current().audio_codec: on macOS the built-in afconvert, so there is nothing extra to install).
 """
 
-import re
-import subprocess
-import sys
 from pathlib import Path
 
+from .. import platforms
 from .meeting import Meeting
 
 TRACKS = ("mic", "system")
-FORMATS = {  # setting -> (extension, afconvert args)
-    "aac": ("m4a", ["-f", "m4af", "-d", "aac", "-b", "32000", "-c", "1"]),
-    "flac": ("flac", ["-f", "flac", "-d", "flac"]),
-}
+EXTENSIONS = {"aac": "m4a", "flac": "flac"}  # compression setting -> file extension, whatever tool wrote it
 
 
 def has_audio(meeting: Meeting) -> bool:
     """Is there a recording to transcribe (WAV or compressed) in this meeting folder?"""
     base = meeting.audio_dir
-    exts = ["wav"] + [e for e, _ in FORMATS.values()]
+    exts = ["wav", *EXTENSIONS.values()]
     return any((base / f"{name}.{ext}").exists() for name in TRACKS for ext in exts)
-
-
-def _duration(path: Path) -> float | None:
-    r = subprocess.run(["afinfo", str(path)], capture_output=True, text=True)
-    m = re.search(r"estimated duration:\s*([\d.]+)", r.stdout)
-    return float(m.group(1)) if m else None
 
 
 def compress_meeting(meeting: Meeting, mode: str) -> list[str]:
     """Returns human-readable notes for anything that could not be compressed (WAV is kept then)."""
-    if mode not in FORMATS or sys.platform != "darwin":
+    codec = platforms.current().audio_codec
+    if mode not in EXTENSIONS or not codec.available():
         return []
-    ext, args = FORMATS[mode]
     base = meeting.audio_dir
     notes = []
     for name in TRACKS:
-        wav, dst = base / f"{name}.wav", base / f"{name}.{ext}"
+        wav, dst = base / f"{name}.wav", base / f"{name}.{EXTENSIONS[mode]}"
         if not wav.exists():
             continue
         try:
-            r = subprocess.run(["afconvert", *args, str(wav), str(dst)], capture_output=True, text=True)
-            d_wav, d_dst = _duration(wav), _duration(dst)
-            if r.returncode != 0 or not d_wav or not d_dst or abs(d_wav - d_dst) > 1.0:
-                raise RuntimeError(r.stderr.strip() or f"duration mismatch ({d_wav} vs {d_dst})")
+            codec.compress(wav, dst, mode)
+            d_wav, d_dst = codec.duration(wav), codec.duration(dst)
+            if not d_wav or not d_dst or abs(d_wav - d_dst) > 1.0:
+                raise RuntimeError(f"duration mismatch ({d_wav} vs {d_dst})")
             wav.unlink()
         except Exception as e:
             dst.unlink(missing_ok=True)
@@ -60,13 +50,10 @@ def find_track(meeting: Meeting, name: str, tmp: Path) -> Path | None:
     wav = base / f"{name}.wav"
     if wav.exists():
         return wav
-    for ext in (e for e, _ in FORMATS.values()):
+    for ext in EXTENSIONS.values():
         src = base / f"{name}.{ext}"
         if src.exists():
             out = tmp / f"{name}.wav"
-            subprocess.run(
-                ["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(src), str(out)],
-                check=True, capture_output=True,
-            )
+            platforms.current().audio_codec.decode(src, out)
             return out
     return None

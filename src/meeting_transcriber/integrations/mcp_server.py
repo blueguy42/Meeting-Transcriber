@@ -13,7 +13,7 @@ from ..settings import config
 from ..meetings.meeting import Meeting
 
 mcp = MCPServer("meetings")
-CFG = config.load()
+CFG, _config_error = config.load_or_defaults()  # (a config.toml with an error: the default meetings folder)
 ROOT: Path = CFG.meetings_dir
 
 
@@ -44,7 +44,7 @@ def list_meetings() -> list[dict]:
 @mcp.tool()
 def get_transcript(meeting_id: str) -> str:
     """Full timestamped transcript (Me = mic, Others = system audio, with screenshot markers)."""
-    return _meeting(meeting_id).transcript_file.read_text()
+    return _meeting(meeting_id).transcript_file.read_text(encoding="utf-8")
 
 
 @mcp.tool()
@@ -58,7 +58,7 @@ def get_summary(meeting_id: str, style: str | None = None) -> str:
         if not found:
             raise ValueError("no summary yet")
         p = found[0]
-    return p.read_text()
+    return p.read_text(encoding="utf-8")
 
 
 @mcp.tool()
@@ -71,7 +71,7 @@ def get_screenshot(meeting_id: str, name: str) -> Image:
 @mcp.tool()
 def list_summary_prompts() -> dict[str, str]:
     """The user's editable summary templates (name -> text). Use one to re-summarize a meeting."""
-    return {p.stem: p.read_text() for p in config.prompts_dir().glob("*.md")}
+    return {p.stem: p.read_text(encoding="utf-8") for p in config.prompts_dir().glob("*.md")}
 
 
 if __name__ == "__main__":

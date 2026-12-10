@@ -1,5 +1,6 @@
 """The processing panel."""
 
+from ..core import ui_contract
 from .popup import Popup
 
 
@@ -112,9 +113,7 @@ class StatusPopup(Popup):
         elif op == "status_close":
             self.close()
             self.bar.host.overlay_status_action("close", None)
-        elif op in ("status_summary", "status_folder", "status_record", "status_pause", "status_resume", "status_cancel", "status_again", "status_dismiss",
-                    "status_play", "status_open", "status_prev", "status_next", "status_pick", "status_map", "status_seek", "status_order", "status_more",
-                    "status_through", "status_list", "status_stopsound", "status_rename", "status_resummarize", "status_namespeakers"):
+        elif op in ui_contract.STATUS and op.startswith("status_"):  # (every action of the panel: see core/ui_contract.py)
             if op in ("status_open", "status_play"):
                 self.take_keys()  # (opening a person: the arrow keys and Space are theirs from now on)
             self.bar.host.overlay_status_action(op[len("status_"):], msg.get("id"), msg.get("arg"))

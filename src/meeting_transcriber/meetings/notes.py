@@ -5,8 +5,9 @@ together with the transcript (summarize.py). Times you insert look like [12:34] 
 the recording the note was made, so a note can be matched to the transcript.
 """
 
-import os
 import re
+from ..core import fileio
+from ..core.timestamps import note as stamp  # noqa: F401  (also used as notes.stamp)
 from .meeting import Meeting
 
 MAX_CHARS = 20_000  # more than anyone types in a meeting; also keeps the summary request a sane size
@@ -27,18 +28,9 @@ def save_notes(meeting: Meeting, text: str) -> None:
     if not text.strip():
         path.unlink(missing_ok=True)
         return
-    tmp = path.with_suffix(".txt.tmp")
-    tmp.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    fileio.write_text(path, text if text.endswith("\n") else text + "\n")
 
 
 def line_count(text: str) -> int:
     """Lines with something on them (what the bar shows as 'Notes · 3 lines')."""
     return sum(1 for line in text.splitlines() if TIME.sub("", line).strip())
-
-
-def stamp(seconds: float) -> str:
-    """Seconds into the recording -> '[12:34]' (or '[1:05:42]' from the first hour on)."""
-    s = max(0, int(seconds))
-    h, rest = divmod(s, 3600)
-    return f"[{h}:{rest // 60:02d}:{rest % 60:02d}]" if h else f"[{rest // 60:02d}:{rest % 60:02d}]"

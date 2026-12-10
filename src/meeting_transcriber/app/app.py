@@ -10,6 +10,7 @@ import re
 from PyObjCTools import AppHelper
 
 from .. import log as mtlog  # (sets the environment that quiets the libraries the modules below import)
+from ..core.throttle import Throttle
 from ..desktop import permissions
 from ..desktop.hotkeys import Hotkeys
 from ..desktop.macos import alert, bring_to_front, every, hide_dock_icon, notify, on_main, stay_responsive
@@ -37,8 +38,11 @@ class App:
     def __init__(self):
         config.ensure_settings()
         self.cfg = config.defaults()
+        self._config_error = None  # what is wrong with config.toml, already told (None: nothing)
+        self._config_read = False  # has config.toml been read without error since the app opened?
         self.reload_cfg()
-        self.cfg.meetings_dir.mkdir(parents=True, exist_ok=True)
+        if not self.cfg.meetings_dir.exists():  # one the app makes is private; one you chose keeps the access you gave it
+            self.cfg.meetings_dir.mkdir(parents=True, mode=0o700)
         self._progress_throttle = mtlog.Throttle()
         log.info("Meetings folder: %s; permissions missing: %s", self.cfg.meetings_dir, permissions.missing() or "none")
         self._opened_with = {k: getattr(self.cfg, k) for k in RESTART_ONLY}  # the settings read only now
@@ -47,13 +51,26 @@ class App:
         self._quitting = False  # on the way out: the bar is leaving the screen
         self._settings = None  # the Settings window, created on first use
         self.rec = Recorder(self.cfg, on_warning=lambda m: notify("Meeting Transcriber", "Warning", m))
-        self.jobs = Tracker((self.cfg.my_label, self.cfg.others_label), on_change=lambda: on_main(self.refresh_bar))
-        self.docs = documents.DocumentWorker(on_change=lambda: on_main(self.refresh_bar))  # reads the documents you add, in the background
-        self.permissions = PermissionController(self)
-        self.recording = RecordingController(self)
-        self.processing = ProcessingController(self)
-        self.speakers = SpeakerController(self)
-        self.presenter = BarPresenter(self)
+        # Workers report changes many times a second (adding 30 documents asks for about 90 redraws in 40 ms): the bar is
+        # redrawn at most 10 times a second for them, always after the last change. (Your own actions redraw it at once.)
+        self._bar_refresh = Throttle(self.refresh_bar, lambda delay, fn: AppHelper.callLater(delay, fn), interval=0.1)
+        self.jobs = Tracker((self.cfg.my_label, self.cfg.others_label), on_change=self._bar_refresh.request)
+        self.docs = documents.DocumentWorker(on_change=self._bar_refresh.request)  # reads the documents you add, in the background
+        self.jobs.subscribe(lambda _job, ev: self.status(ev, problem=ev.problem))  # every processing step is logged
+        self.permissions = PermissionController(recording=lambda: self.rec.recording, busy=lambda: self.jobs.busy, quit=lambda: self.quit())
+        self.recording = RecordingController(
+            self.rec, self.docs, settings=lambda: self.cfg, reload_settings=lambda: self.reload_cfg(), bar=lambda: self.bar,
+            status=lambda text: self.status(text), refresh_bar=lambda: self.refresh_bar(),
+            process=lambda meeting: self.processing.run_pipeline(meeting), fix_permissions=lambda: self.permissions.fix())
+        self.processing = ProcessingController(self.jobs, self.docs, settings=lambda: self.cfg, reload_settings=lambda: self.reload_cfg(),
+                                               prompt=lambda: self.prompt, open_status=lambda: self.presenter.open_status())
+        self.speakers = SpeakerController(settings=lambda: self.cfg, bar=lambda: self.bar, dismiss_job=lambda job: self.jobs.dismiss(job),
+                                          run_pipeline=lambda *a, **k: self.processing.run_pipeline(*a, **k))
+        self.presenter = BarPresenter(
+            self.rec, self.jobs, recording=self.recording, processing=self.processing, speakers=self.speakers, permissions=self.permissions,
+            settings=lambda: self.cfg, bar=lambda: self.bar, refresh_bar=lambda: self.refresh_bar(),
+            toggle_word_group=lambda i: self.toggle_word_group(i), choose_prompt=lambda name: self.choose_prompt(name),
+            open_settings=lambda: self.open_settings(), confirm_quit=lambda: self.confirm_quit())
         self.rec.on_device_change = lambda track, device: on_main(self.presenter.device_toast, track, device)  # called from the recorder's watcher threads
         # a switch while recording is noticed by the recorder; this one covers the rest of the time
         self._devices = DeviceWatcher(lambda track, device: on_main(self.presenter.device_toast, track, device), active=lambda: not self.rec.recording)
@@ -72,17 +89,23 @@ class App:
         AppHelper.callLater(1, self.permissions.welcome)  # first-launch permission step, once the bar is up
 
     def reload_cfg(self) -> Settings:
-        """Re-read config.toml. A typo in it must not crash the app: keep the last good settings."""
+        """Re-read config.toml. A typo in it must not crash the app: keep the last good settings (the defaults when it
+        opens) and say so once, not on every reload."""
         try:
             self.cfg = config.load()
+            self._config_error, self._config_read = None, True
         except Exception as e:
-            notify("Meeting Transcriber", "config.toml has an error - using previous settings", str(e)[:150])
+            if str(e) != self._config_error:
+                which = "previous" if self._config_read else "default"
+                log.warning("%s Using the %s settings until it is fixed.", e, which)
+                notify("Meeting Transcriber", f"config.toml has an error - using the {which} settings", str(e)[:150])
+            self._config_error = str(e)
         return self.cfg
 
     # ---- settings window
     def open_settings(self):
         if self._settings is None:
-            from ..settings.window import SettingsWindow
+            from .settings_window import SettingsWindow
 
             self._settings = SettingsWindow(on_change=self._on_settings_changed, needs_restart=self.needs_restart, restart=self.permissions.restart)
         self._settings.show()
@@ -124,10 +147,13 @@ class App:
             return
         self._on_settings_changed()
 
-    def status(self, text):
-        # the progress shown on the bar comes from processing/jobs.py; the log gets the steps, not every percent
+    def status(self, text, problem: bool | None = None):
+        """Log what the app is doing: the steps, not every percent (the bar's progress comes from processing/jobs.py).
+        problem: whether it is a warning; None (a plain message from the recording side) decides it from the words."""
+        text = str(text)
         if self._progress_throttle(text):
-            problem = re.search(r"silent|failed|not told apart|muted", text, re.I)
+            if problem is None:
+                problem = bool(re.search(r"silent|failed|not told apart|muted", text, re.I))
             log.log(logging.WARNING if problem else logging.INFO, text)
 
     def refresh_bar(self):
@@ -174,6 +200,15 @@ class App:
                 return
         self.quit()
 
+    def _stop_workers(self) -> None:
+        """Stop the background work in order before the process ends: the meeting being processed pauses (transcribing
+        keeps its checkpoint), the document being read is finished. Each waits a limited time; quitting never hangs on them."""
+        for name, stop in (("processing", lambda: self.processing.shutdown(timeout=10.0)), ("documents", lambda: self.docs.shutdown(timeout=5.0))):
+            try:
+                stop()
+            except Exception:
+                log.exception("Stopping the %s worker failed; quitting anyway", name)
+
     def quit(self):
         """The bar leaves the screen first, then the app stops what it is doing and ends."""
         if self._quitting:
@@ -202,6 +237,7 @@ class App:
     def _terminate(self):
         from AppKit import NSApp
 
+        self._stop_workers()
         if self.rec.mic_stuck:  # a normal exit would have PortAudio close the stuck stream again, and hang
             logging.shutdown()
             os._exit(0)
@@ -211,7 +247,7 @@ class App:
 def main():
     mtlog.setup()
     hide_dock_icon()
-    from ..settings.window import install_edit_menu
+    from .settings_window import install_edit_menu
 
     install_edit_menu()  # no menu bar: without a main menu Cmd+A / C / V / Z would not work in the notes panel or Settings
     stay_responsive()

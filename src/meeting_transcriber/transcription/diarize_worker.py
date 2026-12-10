@@ -15,7 +15,8 @@ import sys
 
 import numpy as np
 
-NICE = 5  # a step below the app and the call it may be recording
+from .. import platforms
+from ..core.errors import PlatformNotSupportedError
 
 
 def main(argv: list) -> int:
@@ -31,9 +32,9 @@ def main(argv: list) -> int:
         out.flush()
 
     try:
-        os.nice(NICE)
-    except OSError:
-        pass
+        platforms.current().processes.lower_priority(whole_process=True)
+    except (OSError, PlatformNotSupportedError):
+        pass  # (only a courtesy to the rest of the computer)
     try:
         audio = np.frombuffer(sys.stdin.buffer.read(), dtype=np.float32)
         from . import diarize

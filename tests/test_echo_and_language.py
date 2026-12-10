@@ -76,12 +76,14 @@ class FindingTheEcho(unittest.TestCase):
 
 
 class FakeWhisper:
-    """mlx_whisper stand-in: what it makes of one burst of Indonesian speech, by the language it is asked for (None: it decides)."""
+    """Transcription engine stand-in: what it makes of one burst of Indonesian speech, by the language it is asked for (None: it decides)."""
 
     def __init__(self, readings):
         self.readings, self.asked = readings, []
 
-    def transcribe(self, audio, path_or_hf_repo=None, language=None, initial_prompt=None, condition_on_previous_text=False, verbose=None):
+    name, model_id = "fake", "m"
+
+    def transcribe(self, audio, language, prompt):
         self.asked.append(language)
         lang, logprob, text = self.readings[language]
         return {"language": lang, "segments": [{"avg_logprob": logprob, "text": text}], "text": text}

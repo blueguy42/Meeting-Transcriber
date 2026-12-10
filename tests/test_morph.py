@@ -2,7 +2,7 @@
 
 import unittest
 
-from meeting_transcriber.bar.morph import BOUNCE, GLIDE, MOST, bounce, Departure, duration, glide_at, glide_duration, gone_pose, knots, pose_at, rest_pose, smooth, Arrival
+from meeting_transcriber.bar.motion import BOUNCE, GLIDE, MOST, bounce, Departure, duration, glide_at, glide_duration, gone_pose, knots, pose_at, rest_pose, smooth, Arrival
 
 BAR = rest_pose(False, 24.0, 500.0, 64.0, 588.0)
 TAB = rest_pose(True, 0.0, 500.0, 42.0, 105.0)

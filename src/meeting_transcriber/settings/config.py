@@ -8,10 +8,11 @@ import sys
 import tomllib
 from pathlib import Path
 
+from ..core.errors import AppError
+from ..core.paths import RESOURCES
+from ..core import fileio
 from .model import Settings
 
-PROJECT_DIR = Path(__file__).resolve().parents[3]  # the repository folder (src/meeting_transcriber/settings/config.py)
-RESOURCES = PROJECT_DIR / "resources"
 
 
 def settings_dir() -> Path:
@@ -32,10 +33,43 @@ def defaults() -> Settings:
     return Settings()
 
 
+class ConfigError(AppError):
+    """config.toml cannot be read (usually a typo made by hand). The message names the line, for the user."""
+
+
+def _parse(text: str) -> dict:
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        where = f", line {e.lineno}" if getattr(e, "lineno", None) else ""  # (lineno and msg: Python 3.14+)
+        raise ConfigError(f"config.toml has an error{where}: {getattr(e, 'msg', None) or e}.") from e
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as e:
+        raise ConfigError(f"config.toml is not UTF-8 text (byte {e.start}).") from e
+
+
 def load() -> Settings:
-    """The settings in config.toml; whatever it does not set keeps its default."""
+    """The settings in config.toml; whatever it does not set keeps its default. ConfigError if the file has an error."""
     path = settings_dir() / "config.toml"
-    return Settings.from_toml(tomllib.loads(path.read_text())) if path.exists() else Settings()
+    if not path.exists():
+        return Settings()
+    data = _parse(_read(path))
+    try:
+        return Settings.from_toml(data)
+    except (TypeError, ValueError) as e:
+        raise ConfigError(f"config.toml has a setting the app cannot use: {str(e).rstrip('.')}.") from e
+
+
+def load_or_defaults() -> tuple[Settings, str | None]:
+    """(the settings, None), or (the defaults, what is wrong) while config.toml has an error. The file is left as it is."""
+    try:
+        return load(), None
+    except ConfigError as e:
+        return defaults(), str(e)
 
 
 def ensure_settings() -> None:
@@ -72,13 +106,18 @@ def set_values(updates: dict) -> None:
     """Write `key = value` pairs into config.toml in one go, editing the file in place so comments
     survive. A key's existing line (active or commented-out) is reused, else the key is added."""
     path = settings_dir() / "config.toml"
-    lines = path.read_text().splitlines() if path.exists() else []
+    text = _read(path) if path.exists() else ""
+    try:
+        _parse(text)
+    except ConfigError as e:  # editing a broken file could make it worse or hide the typo: leave it for the user
+        raise ConfigError(f"{e} Fix it, or use Reset to defaults in Settings, before changing settings.") from e
+    lines = text.splitlines()
     if "word_groups" in updates:
         _drop(lines, "vocabulary")  # the plain list from before the groups: its words are in them now
     for key, value in updates.items():
         _set_line(lines, key, _literal(value))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n")
+    fileio.write_text(path, "\n".join(lines) + "\n")
 
 
 def _drop(lines: list[str], key: str) -> None:
@@ -117,7 +156,7 @@ def reset_settings() -> bool:
     """Restore config.toml to the commented template. The old file is kept as config.toml.bak."""
     path, template = settings_dir() / "config.toml", RESOURCES / "config.example.toml"
     if path.exists():
-        if path.read_text() == template.read_text():
+        if path.read_text(encoding="utf-8") == template.read_text(encoding="utf-8"):
             return False
         shutil.copy(path, path.with_suffix(".toml.bak"))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -127,16 +166,6 @@ def reset_settings() -> bool:
 
 def list_prompts() -> list[str]:
     return sorted(p.stem for p in prompts_dir().glob("*.md"))
-
-
-def helper_path() -> Path | None:
-    env = os.environ.get("MT_HELPER")
-    candidates = [Path(env)] if env else []
-    candidates.append(PROJECT_DIR / "native" / "sck-audio" / ".build" / "release" / "sck-audio")
-    for c in candidates:
-        if c.exists():
-            return c
-    return None
 
 
 def find_claude(cfg: Settings) -> str | None:

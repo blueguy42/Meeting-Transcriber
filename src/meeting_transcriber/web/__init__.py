@@ -14,9 +14,9 @@ _SCRIPT = re.compile(r'<script src="([^"]+)"></script>')
 def load_page(name: str) -> str:
     """The HTML of a page with its stylesheets and scripts written into it, in the order the page lists them."""
     folder = ROOT / name
-    html = (folder / f"{name}.html").read_text()
+    html = (folder / f"{name}.html").read_text(encoding="utf-8")
 
     def inline(tag: str):
-        return lambda m: f"<{tag}>\n{(folder / m.group(1)).read_text()}</{tag}>"
+        return lambda m: f"<{tag}>\n{(folder / m.group(1)).read_text(encoding='utf-8')}</{tag}>"
 
     return _SCRIPT.sub(inline("script"), _STYLESHEET.sub(inline("style"), html))

@@ -1,5 +1,6 @@
 """The notes page in a real WebKit view (the panel uses WKWebView): adding a time must land exactly at the caret."""
 
+import os
 import unittest
 
 try:
@@ -27,6 +28,11 @@ EXPECT = {
 }
 
 
+GUI_TIER = unittest.skipUnless(os.environ.get("MT_GUI_TESTS") == "1",
+                               "drives real windows or WebKit views; set MT_GUI_TESTS=1 to run (needs a logged-in Mac)")
+
+
+@GUI_TIER
 @unittest.skipUnless(HAVE_WEBKIT, "needs PyObjC and WebKit")
 class AddTime(unittest.TestCase):
     @classmethod

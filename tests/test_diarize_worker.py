@@ -10,8 +10,8 @@ from unittest import mock
 
 import numpy as np
 
-from meeting_transcriber.processing import control
-from meeting_transcriber.processing.progress import diarizing, MATCHING_VOICES
+from meeting_transcriber.core import control
+from meeting_transcriber.core.progress import diarizing, MATCHING_VOICES
 from meeting_transcriber.transcription import diarize
 
 AUDIO = np.linspace(-1, 1, 16000 * 30, dtype=np.float32)  # more than a pipe holds at once
@@ -84,6 +84,30 @@ class RealWorker(unittest.TestCase):
     def test_the_real_worker_starts_and_says_why_it_cannot_load_a_model(self):
         with self.assertRaisesRegex(RuntimeError, "speaker models"):
             diarize.separate(AUDIO, Path("/nonexistent/seg.onnx"), Path("/nonexistent/emb.onnx"), 1, lambda m: None)
+
+    def test_the_real_models_answer_with_turns_and_voice_prints(self):
+        """The whole worker with the real speaker models, on two synthetic voices taking turns (when the models are
+        installed: the app downloads them on first use, so a fresh machine skips this)."""
+        seg, emb = diarize.models_dir() / diarize.SEG_FILE, diarize.models_dir() / diarize.EMB_FILE
+        if not (seg.exists() and emb.exists()):
+            self.skipTest("the speaker models are not downloaded on this machine")
+        sr, t = 16000, np.arange(16000 * 24) / 16000
+        syllables = 0.5 * (1 + np.sin(2 * np.pi * 4 * t))
+        low = sum(np.sin(2 * np.pi * 120 * k * t) / k for k in range(1, 8))
+        high = sum(np.sin(2 * np.pi * 260 * k * t) / k for k in range(1, 8))
+        turn = (t // 4).astype(int) % 2  # a new speaker every 4 seconds
+        audio = (np.where(turn == 0, low, high) * syllables * 0.2).astype(np.float32)
+        said = []
+        turns, prints = diarize.separate(audio, seg, emb, 2, said.append)
+        for start, end, speaker in turns:
+            self.assertLessEqual(0.0, start)
+            self.assertLess(start, end)
+            self.assertLessEqual(end, len(audio) / sr + 0.1)
+            self.assertIsInstance(speaker, int)
+        for speaker, (vector, weight) in prints.items():
+            self.assertGreater(len(vector), 0)
+            self.assertGreater(weight, 0)
+        self.assertTrue(said, "no progress was reported")
 
 
 if __name__ == "__main__":

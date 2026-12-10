@@ -5,39 +5,39 @@ returns the model list. No prompt is sent, so nothing is asked of a model.
 """
 
 import json
-import os
-import signal
 import subprocess
 import tempfile
 
+from .. import platforms
+from ..core import claude_errors
+
 TIMEOUT = 30
-ARGS = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--no-session-persistence"]
+ARGS = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--strict-mcp-config",
+        "--no-session-persistence", "--setting-sources", "user"]  # (the options the summary relies on: an old Claude Code fails here)
 REQUEST = {"type": "control_request", "request_id": "models", "request": {"subtype": "initialize"}}
 
 
 def ask(claude: str, timeout: float = TIMEOUT) -> list[dict]:
     """Claude Code's own entries (value, resolvedModel, displayName, description), in its order; RuntimeError says why not."""
-    env = {**os.environ, "PATH": os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin"}
+    env = platforms.tool_env()
     with tempfile.TemporaryDirectory() as folder:  # no project's own Claude settings apply
         try:
-            proc = subprocess.Popen([claude, *ARGS], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    text=True, cwd=folder, env=env, start_new_session=True)
+            proc = platforms.run_isolated([claude, *ARGS], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                          text=True, encoding="utf-8", cwd=folder, env=env)
         except OSError as e:
             raise RuntimeError(f"Claude Code could not be started ({e.strerror}).") from e
         try:
             out, err = proc.communicate(json.dumps(REQUEST) + "\n", timeout=timeout)
         except subprocess.TimeoutExpired as e:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)  # claude and anything it started
-            except OSError:
-                pass
+            platforms.current().processes.terminate_tree(proc, force=True)  # claude and anything it started
             proc.communicate()
             raise RuntimeError("Claude Code took too long to answer.") from e
     models = parse(out)
     if models:
         return models
-    why = (err or "").strip().splitlines()
-    raise RuntimeError(why[-1][:200] if proc.returncode and why else "This Claude Code does not list its models; updating it may help.")
+    if proc.returncode and (err or "").strip():
+        raise RuntimeError(claude_errors.failure(proc.returncode, "", err))
+    raise RuntimeError("This Claude Code does not list its models; updating it may help.")
 
 
 def parse(output: str) -> list[dict]:

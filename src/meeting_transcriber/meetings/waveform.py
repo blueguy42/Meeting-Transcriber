@@ -3,14 +3,17 @@
 The whole system track is read once and boiled down to how loud it is every 10 ms (a few hundred kilobytes for a long meeting); a
 stretch is then drawn from that. Nothing is stored or sent anywhere."""
 
+import logging
 import tempfile
 from pathlib import Path
 
 import numpy as np
 
-from ..transcription.analysis import load_wav
+from ..core.wav import load_wav
 from . import audio
 from .meeting import Meeting
+
+log = logging.getLogger(__name__)
 
 RATE = 100  # loudness values per second
 FLOOR = 0.1  # the shortest a bar is drawn, so a quiet stretch still looks like a waveform
@@ -23,6 +26,7 @@ def envelope(meeting: Meeting) -> np.ndarray | None:
             path = audio.find_track(meeting, "system", Path(tmp))
             x = np.abs(load_wav(path)) if path else None
         except Exception:
+            log.warning("Could not read the system track of %s for its waveform", meeting.name, exc_info=True)
             return None
     if x is None:
         return None

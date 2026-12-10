@@ -11,8 +11,9 @@
 """
 
 import json
-import os
 from pathlib import Path
+
+from ..core import fileio
 
 RECORDINGS = "recordings"
 
@@ -124,17 +125,17 @@ class Meeting:
 
     # ---- meta.json
     def read_meta(self) -> dict:
-        return json.loads(self.meta_file.read_text())
+        return json.loads(self.meta_file.read_text(encoding="utf-8"))
 
     def write_meta(self, meta: dict) -> None:
         """Replace meta.json in one step: a reader (or a crash) sees the old file or the new one, never half of one."""
-        tmp = self.meta_file.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(meta, indent=2))
-        os.replace(tmp, self.meta_file)
+        fileio.write_json(self.meta_file, meta, indent=2)
 
     # ---- the folder itself
     def create(self) -> None:
-        """A fresh meeting folder; it must not exist yet."""
-        self.folder.mkdir(parents=True)
+        """A fresh meeting folder; it must not exist yet. Only you can open it (0700): a meetings folder in /Users/Shared
+        or on an external disk would otherwise let other people on this Mac read the recordings and transcripts."""
+        self.folder.mkdir(parents=True, mode=0o700)
+        self.folder.chmod(0o700)  # (whatever the umask)
         self.shots_dir.mkdir()
         self.recordings_dir.mkdir()

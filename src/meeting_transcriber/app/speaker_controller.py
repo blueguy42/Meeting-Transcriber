@@ -2,6 +2,7 @@
 
 import logging
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from PyObjCTools import AppHelper
@@ -11,7 +12,8 @@ from ..bar.surfaces import js_literal
 from ..desktop.player import SamplePlayer
 from ..meetings import speakers, waveform
 from ..meetings.meeting import Meeting
-from ..settings import config as settings_config
+from ..processing.pipeline import naming_possible
+from ..settings.model import Settings
 
 log = logging.getLogger(__name__)
 
@@ -35,8 +37,11 @@ class View:
 
 
 class SpeakerController:
-    def __init__(self, app):
-        self.app = app
+    def __init__(self, *, settings: Callable[[], Settings], bar: Callable[[], object], dismiss_job: Callable[[int], None],
+                 run_pipeline: Callable[..., None]):
+        """settings: the settings now; bar: the floating bar (None before it is made); dismiss_job: remove a job's tab;
+        run_pipeline: queue a meeting (ProcessingController.run_pipeline)."""
+        self._settings, self._bar, self._dismiss, self._run = settings, bar, dismiss_job, run_pipeline
         self.player = SamplePlayer()
         self.playing: tuple[str, str] | None = None  # (meeting folder, label) of the sample that is playing (or paused)
         self.paused = False
@@ -51,7 +56,7 @@ class SpeakerController:
     def info(self, job: dict) -> dict:
         """The extra fields of a finished meeting's tab: its speakers (empty when there is nothing to name)."""
         meeting = Meeting(job["folder"])
-        cfg = self.app.cfg
+        cfg = self._settings()
         try:
             changed = [f.stat().st_mtime_ns if f.exists() else 0 for f in (meeting.speakers_file, meeting.meta_file)]
             stamp = (meeting.transcript_file.stat().st_mtime_ns, *changed, tuple(cfg.vocabulary), cfg.others_label, cfg.my_label)
@@ -72,7 +77,7 @@ class SpeakerController:
                 row["open"] = self._open_block(meeting, key, r["samples"], hit[1]["total"], can_play)
             rows.append(row)
         return {"speakers": rows, "speakersStale": hit[1]["stale"], "speakersChecked": hit[1]["checked"],
-                "canPlay": can_play, "canName": bool(self.app.cfg.name_speakers and self.app.cfg.diarize and settings_config.find_claude(self.app.cfg))}
+                "canPlay": can_play, "canName": naming_possible(cfg)}
 
     def _view(self, key) -> View:
         return self.views.setdefault(key, View())
@@ -136,12 +141,12 @@ class SpeakerController:
         meeting, folder = Meeting(job["folder"]), job["folder"]
         label, _, value = (arg or "").partition("\t")
         if act == "resummarize":
-            self.app.jobs.dismiss(job["id"])
-            self.app.processing.run_pipeline(meeting, summarize_only=True)
+            self._dismiss(job["id"])
+            self._run(meeting, summarize_only=True)
             return
         if act == "namespeakers":
-            self.app.jobs.dismiss(job["id"])
-            self.app.processing.run_pipeline(meeting, name_only=True)
+            self._dismiss(job["id"])
+            self._run(meeting, name_only=True)
             return
         if not label:
             return
@@ -149,7 +154,7 @@ class SpeakerController:
             self.rename(meeting, label)
             return
         key = (folder, label)
-        found = speakers.samples(meeting, self.app.cfg, label)
+        found = speakers.samples(meeting, self._settings(), label)
         if not found:
             return
         view = self._view(key)
@@ -183,7 +188,7 @@ class SpeakerController:
             self.player.stop()
 
     def refresh(self) -> None:
-        bar = self.app.bar
+        bar = self._bar()
         if bar is not None and bar.status.wanted:
             bar.status.render_tabs()
 
@@ -223,7 +228,7 @@ class SpeakerController:
         return False
 
     def _play_next(self, meeting: Meeting, key, view: View) -> None:
-        ordered = self._ordered(view, speakers.samples(meeting, self.app.cfg, key[1]))
+        ordered = self._ordered(view, speakers.samples(meeting, self._settings(), key[1]))
         pos = self._pos(view, ordered)
         if pos + 1 < len(ordered):
             self._play(meeting, key, view, ordered[pos + 1])
@@ -261,13 +266,13 @@ class SpeakerController:
         self.player.seek(min(max(fraction, 0.0), 1.0) * (hi - lo))
 
     def _tick(self, elapsed: float, secs: float, label: str) -> None:
-        bar = self.app.bar
+        bar = self._bar()
         if bar is not None and bar.status.wanted:
             bar.status.surface.eval(f"window.__prog && window.__prog({elapsed:.2f},{secs:.2f},{js_literal(label)})")
 
     def rename(self, meeting: Meeting, label: str) -> None:
         """Ask for a name; an empty one takes the name away again."""
-        cfg = self.app.cfg
+        cfg = self._settings()
         names = speakers.saved(meeting)
         current = (names.get(label) or {}).get("name", "")
         bring_to_front()

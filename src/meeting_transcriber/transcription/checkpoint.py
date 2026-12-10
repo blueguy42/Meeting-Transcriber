@@ -5,6 +5,7 @@ import time
 
 import numpy as np
 
+from ..core import fileio
 from ..meetings.meeting import Meeting
 from ..settings.model import Settings
 
@@ -13,7 +14,7 @@ SAVE_EVERY_S = 5.0
 
 class Checkpoint:
     """What a paused transcription has done so far, so Resume continues from the next speech burst. One entry per track
-    (the burst results and the language guess carried between bursts), valid only for the same model, language,
+    (the burst results and the language guess carried between bursts), valid only for the same engine, model, language,
     vocabulary and speech bursts: anything else and the track starts again."""
 
     def __init__(self, meeting: Meeting):
@@ -21,21 +22,28 @@ class Checkpoint:
         self.tracks: dict = {}
         self._saved = time.monotonic()
         try:
-            self.tracks = json.loads(self.path.read_text()).get("tracks", {})
+            saved = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            pass
+            return
+        tracks = saved.get("tracks") if isinstance(saved, dict) else None  # damaged by hand or by a crash: start over
+        if isinstance(tracks, dict):
+            self.tracks = {label: t for label, t in tracks.items() if isinstance(t, dict)}
 
     @staticmethod
-    def fingerprint(cfg: Settings, audio: np.ndarray, regions: list) -> str:
+    def fingerprint(cfg: Settings, audio: np.ndarray, regions: list, engine: str = "mlx-whisper") -> str:
+        """Which engine and model, language settings, vocabulary and speech bursts a track's results come from."""
         import hashlib
 
-        key = json.dumps([cfg.model, cfg.language, list(cfg.allowed_languages), list(cfg.vocabulary), len(audio), [list(map(int, r)) for r in regions]])
+        key = json.dumps([engine, cfg.model, cfg.language, list(cfg.allowed_languages), list(cfg.vocabulary), len(audio), [list(map(int, r)) for r in regions]])
         return hashlib.sha1(key.encode()).hexdigest()
 
     def resume(self, label: str, fp: str) -> tuple[int, list, dict]:
         t = self.tracks.get(label)
         if t and t.get("fp") == fp:
-            return int(t["done"]), list(t["out"]), dict(t["state"])
+            try:
+                return int(t["done"]), list(t["out"]), dict(t["state"])
+            except (KeyError, TypeError, ValueError):
+                pass  # an entry that is not what this version writes: this track starts again
         return 0, [], {}
 
     def update(self, label: str, fp: str, done: int, out: list, state: dict) -> None:
@@ -47,9 +55,7 @@ class Checkpoint:
         if not self.tracks:
             return
         try:
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"tracks": self.tracks}))
-            tmp.replace(self.path)
+            fileio.write_json(self.path, {"tracks": self.tracks})
         except OSError:
             pass  # a checkpoint is a convenience: never fail the job over it
         self._saved = time.monotonic()
