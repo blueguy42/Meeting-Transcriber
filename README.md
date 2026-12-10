@@ -1,726 +1,470 @@
 # Meeting Transcriber
 
-**A small floating bar for your Mac that listens to your meetings and writes the notes for you.**
+**A small bar on the edge of your Mac's screen that records your meetings and writes the notes for you.**
 
-Press a shortcut to start recording. While the meeting runs you can grab a screenshot of a slide, type your own notes
-and add documents (an agenda, a report, a spreadsheet) for background. When you stop, the app turns the conversation
-into a written transcript (Indonesian and English) and asks Claude to write a tidy summary with the decisions and action
-items. You get a Word document and a text file, ready to share.
+Click record when a call starts and click stop when it ends. A few minutes later you have:
+
+- a **written transcript** of everything that was said, with who said it and when (Indonesian and English),
+- a **summary** with the decisions, the action items (who does what, by when) and the open questions,
+- both as a **Word document** you can send or upload to Google Docs.
+
+While the meeting runs you can also take screenshots of slides, type your own notes and add documents such as an agenda or
+a report. The summary uses them too.
 
 <p align="center">
-  <img src="docs/screenshots/bar-states.png" alt="The floating bar: idle, recording, muted, the More menu, and with notes, screenshots and documents" width="900">
+  <img src="docs/screenshots/bar-states.png" alt="The floating bar: ready, recording, muted, the More menu, and with notes, screenshots and documents" width="900">
 </p>
 
 | | |
 |---|---|
-| **Works on** | macOS 13 or newer, Apple Silicon (M1 or later). Windows is planned, not available yet |
-| **Transcription** | Done on your own Mac with Whisper. Your audio never leaves your computer |
-| **Summaries** | Written by Claude, using your own Claude subscription. No API key needed |
-| **Cost** | Free app. Summaries use your existing Claude plan |
+| **Works on** | Macs with Apple silicon (M1 or newer), macOS 13 or later. Not on Windows or Intel Macs yet |
+| **Your audio** | Turned into text on your own Mac. It is never uploaded |
+| **Summaries** | Written by Claude, using your own Claude account. No API key or extra subscription |
+| **Price** | Free |
 
-> **Privacy.** To write the summary, the app sends Claude the *transcript*, the *screenshots you took*, *your notes*
-> and the *documents you added* (Claude only opens the ones it finds relevant). **Audio is never uploaded**, and reading
-> text inside documents and pictures (OCR) happens on your Mac. If you turn off *Summarize automatically with Claude* in
-> Settings, nothing is sent anywhere until you choose to summarize a meeting yourself.
-> Please tell the people in your meeting that you are recording.
+> [!NOTE]
+> **Please tell the people in your meeting that you are recording.**
 
 ---
 
 ## Contents
-1. [What you get](#what-you-get)
-2. [Get started](#get-started)
-3. [Everyday use](#everyday-use)
-   · [The bar](#the-bar) · [Screenshots](#taking-screenshots) · [Notes](#taking-notes) · [Documents](#adding-documents) · [The list](#the-list-of-documents-and-screenshots) · [After you stop](#after-you-stop) · [Naming the speakers](#naming-the-speakers) · [Summary styles](#summary-styles)
-4. [Where your files go](#where-your-files-go)
-5. [Settings](#settings)
-6. [Privacy and permissions](#privacy-and-permissions)
-7. [Good to know](#good-to-know)
-8. [Troubleshooting](#troubleshooting)
-9. [For developers](#for-developers)
-10. [Platform support](#platform-support)
 
-### A few words used in this guide
-- **Transcript**: the conversation written out as text, with times and who said what.
-- **Summary**: the short write-up Claude makes from the transcript (decisions, action items, open questions…).
-- **Summary style**: the set of instructions that tells Claude how to write the summary.
-- **OCR** (*optical character recognition*): reading the text that is only a picture, such as a scanned page.
-- **Shortcut** (or *hotkey*): a key combination that works in any app, such as **Ctrl + Option + R**.
+**Using the app**
+1. [How it works](#how-it-works)
+2. [Install](#install)
+3. [Your first meeting](#your-first-meeting)
+4. [During a meeting](#during-a-meeting): [screenshots](#take-a-screenshot) · [notes](#type-notes) · [documents](#add-documents)
+5. [After the meeting](#after-the-meeting): [progress](#watching-the-progress) · [speaker names](#putting-names-to-voices) · [summary styles](#summary-styles)
+6. [Where your files are](#where-your-files-are)
+7. [Settings](#settings)
+8. [Privacy](#privacy)
+9. [Tips and limits](#tips-and-limits) · [Troubleshooting](#troubleshooting)
+
+**For developers**
+10. [Dependencies](#dependencies) · [Build and test](#build-and-test) · [How it works inside](#how-the-interface-works) ·
+    [Configuration reference](#configuration-reference) · [Command line and MCP](#command-line-no-app) ·
+    [Project layout](#project-layout) · [Platform support](#platform-support)
 
 ---
 
-## What you get
-
-After every meeting, the app makes a folder containing:
-
-- a **summary** (Word document and Markdown file) with the key decisions and action items,
-- the **full transcript**, with timestamps and who said what ("Me", "Others", or "Others 1", "Others 2"… when it can tell people apart; and their real names, when the transcript shows them),
-- the **screenshots** you took. Claude picks the useful ones (slides, charts, documents) and places them in the right spot,
-- the **notes you typed** (`notes.txt`), which Claude also reads when writing the summary,
-- the **documents you added**, copied into the folder and used by Claude as background.
+## How it works
 
 ```mermaid
 flowchart LR
-    A["<b>Record</b><br/>your mic + the other side's audio<br/>+ notes, screenshots, documents"]
-    B["<b>Transcribe</b> (on your Mac)<br/>'Me' / 'Others' with timestamps"]
-    C["<b>Summarize</b> (Claude)<br/>reads the transcript, your notes,<br/>the useful screenshots and documents"]
-    D["<b>Word + Markdown summary</b><br/>folder renamed with the meeting title"]
+    A["<b>1. Record</b><br/>your voice and the call's sound,<br/>plus your screenshots, notes, documents"]
+    B["<b>2. Transcribe</b><br/>on your Mac:<br/>who said what, and when"]
+    C["<b>3. Summarize</b><br/>Claude writes the summary<br/>from the transcript and your extras"]
+    D["<b>4. Done</b><br/>a folder with the Word file,<br/>transcript, notes and pictures"]
     A --> B --> C --> D
 ```
 
+1. **Record.** The app records two things: your microphone ("Me") and the sound your Mac plays, which is everyone else on the
+   call ("Others"). It works with any meeting app (Zoom, Teams, Google Meet, a phone call through your Mac…) and needs no
+   plug-in or bot joining the call.
+2. **Transcribe.** When you stop, the app turns the speech into text on your Mac, using a speech-recognition model called
+   Whisper. It can also tell the other people apart by their voices ("Others 1", "Others 2"…).
+3. **Summarize.** The app hands the transcript, your notes, your screenshots and your documents to Claude, which writes the
+   summary.
+4. **Done.** Everything lands in one folder per meeting, named after the meeting's title.
+
+A few words this guide uses:
+- **Transcript**: the conversation written out, line by line, with times and speakers.
+- **Summary style**: the instructions that tell Claude what kind of summary to write. Two are built in and you can add your own.
+- **OCR** (*optical character recognition*): reading text that is only a picture, such as a scanned page or a photo of a whiteboard.
+- **Shortcut**: a key combination, such as **Ctrl + Option + R**, that works whichever app you are in.
+
 ---
 
-## Get started
+## Install
 
 ### What you need
 
-> [!IMPORTANT]
-> Do these **before** you install. The install step stops with an error if the command line tools or Python are missing.
-
-| | You need | What it is for | How to get it |
+| | What | Why | How to get it |
 |---|---|---|---|
-| ✅ | **A Mac with Apple Silicon** (M1 or newer), **macOS 13 or later** | the speech model only runs on Apple Silicon | (Apple menu → *About This Mac* shows your chip and macOS version) |
-| ✅ | **Apple's command line tools** | the installer builds the small system-audio helper with them | Open **Terminal** (press ⌘ Space, type "Terminal", press Return) and run `xcode-select --install`. Click *Install* in the window that appears and wait for it to finish. Needed once. |
-| ✅ | **Python 3.11 or newer** | the app itself is written in Python (the Python that ships with macOS is too old) | `brew install python` (needs [Homebrew](https://brew.sh)), or download it from [python.org](https://www.python.org/downloads/macos/) |
-| ➕ | **Claude Code** (the app or the command-line tool), signed in to your Claude account | writes the summaries. Without it you can still record and transcribe. If you have the Claude desktop app, Meeting Transcriber finds the copy bundled with it automatically. | install it from Anthropic's Claude Code page, then sign in once |
-| 💾 | **About 3 GB of free space** | the speech model, downloaded the first time you transcribe, plus room for your recordings | |
+| ✅ | **A Mac with Apple silicon** (M1 or newer) and **macOS 13** or later | the speech model only runs on these chips | Apple menu → *About This Mac* shows your chip and macOS version |
+| ✅ | **Apple's command line tools** | the installer uses them to build a small part of the app | open **Terminal** (press ⌘ Space, type "Terminal", press Return), run `xcode-select --install` and click *Install* |
+| ✅ | **Python 3.11 or newer** | the app is written in Python, and the one that comes with macOS is too old | download it from [python.org](https://www.python.org/downloads/macos/), or `brew install python` with [Homebrew](https://brew.sh) |
+| ➕ | **Claude Code**, signed in to your Claude account | writes the summaries. Without it the app still records and transcribes. If you have the Claude desktop app, its copy is found automatically | Anthropic's Claude Code page; sign in once |
+| 💾 | **About 5 GB of free space** | the app (about 1.5 GB), the speech model (about 3 GB, downloaded the first time you transcribe) and your recordings (about 30 MB per hour) | |
 
-✅ required · ➕ optional (only for summaries) · 💾 disk space
+✅ required · ➕ optional (only for summaries)
 
-### Install
-Open Terminal in this project folder (in Finder, right-click the folder → *New Terminal at Folder*) and run:
+### Build the app
 
-```bash
-./scripts/build_app.sh
-```
+The app is built on your own Mac from this folder. You only need to type one command:
 
-The script first checks your Mac (Apple Silicon, the command line tools, Python 3.11 or newer). If something is missing it stops
-and tells you exactly what to install; do that and run it again. Otherwise it takes a few minutes the first time and creates
-**MeetingTranscriber.app** in this folder. Drag it to Applications or
-the Dock, then double-click it. A small control bar appears on the edge of your screen.
+1. Download this project (the green **Code** button on GitHub → *Download ZIP*, then double-click the ZIP), or clone it with git.
+2. In Finder, right-click the project folder and choose **New Terminal at Folder**.
+3. Type this and press Return:
 
-- The first transcription downloads the speech model (about 3 GB, one time only). Telling people apart downloads two small
-  models (about 35 MB) the first time it is used. Every downloaded file is checked against its published checksum
-  before it is used (the two speaker models against the exact versions the app was tuned on).
-- The app is self-contained: it carries its own copy of the code and the packages it needs (about 1.5 GB), so you can move
-  it anywhere and the project folder is only needed to build it again. It does use the Python it was built with (from
-  Homebrew or python.org): keep that installed. If the app cannot start, it says so in a dialog; build it again to repair it.
-- After changing the code, build the app again to use the change in the app (`./scripts/check.sh` reminds you).
-- Rebuilding changes the app's signature, so macOS may ask for permissions again afterwards.
+   ```bash
+   ./scripts/build_app.sh
+   ```
 
-### Allow two permissions
-The first time you open the app it explains what it needs, and macOS then asks for each permission:
+4. Wait a few minutes. The script first checks that you have everything from the table above; if something is missing, it
+   says what and stops, so install it and run the command again.
+5. When it finishes, **MeetingTranscriber.app** is in the project folder. Drag it to your Applications folder and open it.
 
-<p align="center">
-  <img src="docs/screenshots/permissions.png" alt="The amber permission button, its tooltip and the restart button" width="820">
-</p>
+The bar appears on the edge of your screen. The app carries everything it needs inside it, so you can move it anywhere. Keep
+the Python you installed: the app uses it. If the app ever can't start, it shows a message saying so; running the build
+command again repairs it.
 
-| Permission | Why the app needs it |
-|---|---|
-| **Microphone** | to record your voice |
-| **Screen & System Audio Recording** | to record the other participants' audio and to take screenshots (no video is recorded) |
-
-- macOS asks only once. If you said no, an amber **⚠** button appears on the bar, just above **⋮ More**. Click it and the app
-  asks again or opens the right page in System Settings.
-- After you switch on *Screen & System Audio Recording*, that button becomes a **restart** button. Click it and the app
-  restarts itself (macOS only applies this permission after a restart).
-- Without microphone access the app won't record. Without screen access it records your microphone only and tells you.
+> [!TIP]
+> To update, download the new version of the project and run `./scripts/build_app.sh` again. macOS may ask for the
+> permissions below once more afterwards.
 
 ---
 
-## Everyday use
+## Your first meeting
+
+### Allow two permissions
+
+The first time you open the app, it explains what it needs and macOS asks you to allow it:
+
+| Permission | Why |
+|---|---|
+| **Microphone** | to record your voice |
+| **Screen & System Audio Recording** | to record the other people's voices (the sound your Mac plays) and to take screenshots. No video is recorded |
+
+<p align="center">
+  <img src="docs/screenshots/permissions.png" alt="The amber permission button on the bar, its tooltip, and the restart button" width="820">
+</p>
+
+If you clicked *Don't Allow*, an amber **⚠** button appears on the bar. Click it to be asked again or to go to the right page
+of System Settings. After allowing screen recording, the button turns into a **restart** button: macOS only applies that
+permission after the app restarts.
+
+Without the microphone the app can't record. Without screen recording it records only your microphone, and tells you so.
+
+The first notification also makes macOS ask whether Meeting Transcriber may show notifications. Allow it to hear when a meeting
+is done.
 
 ### The bar
 
-Everything is controlled from a small bar on the edge of your screen. Hover a button to see its name and shortcut.
+Everything happens on the bar. Rest the pointer on any button to see its name and shortcut.
 
 <p align="center">
-  <img src="docs/screenshots/button-map.png" alt="Map of every button on the bar" width="640">
+  <img src="docs/screenshots/button-map.png" alt="What every button on the bar does" width="640">
 </p>
 
-From top to bottom: the **record** button with a timer, the two **mute** buttons, four buttons for adding context while you
-record (**notes, screenshot, add documents, and the list of documents and screenshots**; greyed out until you record), then **⋮ More**, **Hide** and **Quit**.
+| I want to… | Click | Or press |
+|---|---|---|
+| Start or stop recording | the red record button | **Ctrl + Option + R** |
+| Mute my microphone | the microphone | **Ctrl + Option + M** |
+| Mute the other people's sound | the speaker | **Ctrl + Option + N** |
+| Type notes | the page | **Ctrl + Option + T** |
+| Take a screenshot | the camera | **Ctrl + Option + S** |
+| Add documents | the paperclip | **Ctrl + Option + D** |
+| See what I added | the two pages | |
+| Change settings, pick a summary style, open my meetings | **⋮ More** | ⌘ , opens Settings |
+| Tuck the bar away | the arrow **‹** | |
+| Quit | the power button | |
 
-| I want to… | Do this |
-|---|---|
-| Start or stop a recording | The record button, or **Ctrl + Option + R**. Stopping also processes the meeting |
-| Mute my microphone | The mic button, or **Ctrl + Option + M** |
-| Mute the other people (system audio) | The speaker button, or **Ctrl + Option + N** |
-| Take notes | The notes button, or **Ctrl + Option + T**. See [Taking notes](#taking-notes) |
-| Take a screenshot | The camera button, or **Ctrl + Option + S**: the screen freezes and you choose the area. See [Taking screenshots](#taking-screenshots) |
-| Add documents for context | The paperclip button, or **Ctrl + Option + D**. See [Adding documents](#adding-documents) |
-| See, preview or delete what you added | The list button (two pages): a tab for documents, a tab for screenshots. See [The list](#the-list-of-documents-and-screenshots) |
-| Pick how the summary is written | **⋮ → Summary style** |
-| Switch groups of names and terms on or off | **⋮ → Names and terms** |
-| Transcribe a meeting again (new model, language or names) | **⋮ → Process a meeting → Transcribe…**, then pick its folder |
-| Name or rename the speakers of a past meeting | **⋮ → Process a meeting → Name speakers…**, then pick its folder |
-| Summarize or re-summarize a past meeting | **⋮ → Process a meeting → Summarize…**, then pick its folder |
-| Change settings | **⋮ → Settings…** (⌘ ,) |
-| Open the folder with all meetings | **⋮ → Open meetings folder** |
+The notes, screenshot and documents buttons only work while you are recording. You can change every shortcut in Settings.
 
-Shortcuts work in any app and need no extra permission. You can change them all in Settings → Shortcuts. If another app
-already uses a combination, you get a notification.
+- **Move the bar** by dragging it; it snaps to the nearest edge of the screen and remembers where you left it.
+- **Hide the bar** with the arrow. It shrinks into a slim tab that still shows the timer; click the tab to bring it back.
+- **The bar stays out of your way.** It never takes the keyboard from your meeting app, and other people don't see it when
+  you share your screen (you can change that in Settings).
 
-**Tooltips.** Hovering a button shows what it does, beside the bar. While you are not recording, the notes, screenshot and
-documents tooltips say "(while recording)" and show no shortcut. The notes tooltip shows how many lines you have, and the
-list button's tooltip how many things are in the list (or how many documents are read so far). Tooltips float above every popup.
+### Record
+
+Click the record button (or press **Ctrl + Option + R**). The button turns into a red ring with a timer. To finish, click it
+again: the app stops recording and starts writing the transcript and summary.
+
+- **Mute** your microphone or the other side whenever you like, even before you start. A muted button gets a red line
+  through it. Muted sound is replaced by silence, so it can't be recovered.
+- **Pause or cancel**: rest the pointer on the stop button and two more buttons slide out. *Pause* stops recording until you
+  click *Resume*; the paused time isn't recorded at all. *Cancel recording* asks first, then deletes this meeting completely.
+- **Changing headphones** in the middle of a call is fine: the app follows the switch and shows a small note saying which
+  device it now uses.
 
 <p align="center">
-  <img src="docs/screenshots/tooltips.png" alt="Every tooltip: idle, recording, and other states" width="800">
+  <img src="docs/screenshots/recording-controls.png" alt="Hovering Stop shows Pause and Cancel; the paused bar; the cancel question" width="900">
 </p>
 
-**Muting.** Works any time, even before you start recording, and carries over to the next recording. A muted button gets a
-red line across it. Muted audio is replaced with silence before it is saved, so it cannot be recovered. The transcript marks
-the stretch as `(Me muted)` / `(Me unmuted)`.
+---
 
-**Switching devices.** If your microphone or your speakers change (AirPods connect, a headset is unplugged), whether you are recording or not, a
-small notice appears beside the bar for 2 seconds, always in the same spot (level with the microphone button): **Mic: MacBook Pro Microphone**,
-**System: USB-C Headphones**, or **Mic and System: AirPods Pro** when one headset takes over both. If the mic and the speakers
-move to different devices within 2 seconds of each other, one notice has a line for each (**Mic: …** and **System: …**). A newer notice replaces the
-one showing: the old one fades out as the new one fades in. Clicks go straight through it.
+## During a meeting
+
+### Take a screenshot
+
+Press the camera button (or **Ctrl + Option + S**). The screen freezes, so a moving video can't spoil the picture. Then:
+
+1. **Click** a window to take just that window, or **drag** to draw any area.
+2. Adjust the area by dragging it or its edges if you like.
+3. Click **✓** or press **Return** to save it. **Esc** cancels.
 
 <p align="center">
-  <img src="docs/screenshots/device-toast.png" alt="The device-changed notice for the microphone, the system audio and both, beside the bar" width="900">
+  <img src="docs/screenshots/screenshot-select.png" alt="Choosing the area of a screenshot: the frozen screen, the selection, and the cancel and save buttons" width="900">
 </p>
 
-**Pausing and cancelling.** While recording, rest the pointer on the **Stop** button. A small bar slides out of the toolbar's edge beside it (and slides back when you move away; its buttons respond once it has fully slid out) with two
-buttons (there are no keyboard shortcuts for these, so they can't be hit by accident):
+Claude looks at your screenshots when writing the summary and puts the useful ones (slides, charts, documents) in the Word
+file next to the matching part of the discussion. The people you share your screen with don't see any of this.
 
-- **Pause** (it becomes **Resume**) is a real pause: nothing is recorded, and the paused time is not counted. The timer and
-  ring turn amber and stand still, the mute and screenshot buttons are greyed, and the audio simply carries on after you resume,
-  with no silence in between. Notes and documents still work. The transcript shows `(Recording paused)` and `(Recording resumed)`
-  where it happened. Stopping while paused is fine.
-- **Cancel recording** asks "Cancel this recording?" and, if you confirm, **deletes the meeting folder** (audio, notes,
-  screenshots and documents) and starts no summary. Older meetings are never touched.
+> [!TIP]
+> To pick a button or panel *inside* a window, allow the app under System Settings → Privacy & Security → Accessibility.
+> This is optional; whole windows and dragging always work.
 
-<p align="center">
-  <img src="docs/screenshots/recording-controls.png" alt="Hovering Stop shows Pause and Cancel; the paused bar; the cancel question; what pause does to the audio" width="900">
-</p>
+### Type notes
 
-**Move it.** Drag the bar by its grip or any empty part. A dashed preview shows which screen edge it will snap to. When
-you let go, it glides there with the same soft bounce as hiding and showing (instantly with **Reduce motion** on). It
-remembers where you left it. Menus and popups open on the side facing the middle of the screen.
-
-**Hide it.** The arrow near the bottom collapses the bar into a slim tab that still shows the timer, progress and mute
-state. Click the tab to bring the bar back, or drag it elsewhere.
-
-<p align="center">
-  <img src="docs/screenshots/hidden.png" alt="The collapsed tab on the left and right edges" width="600">
-</p>
-
-The bar does not just vanish. It closes up around its middle, with the buttons gathering there, and swipes into the
-screen edge as the tab; clicking the tab does the reverse, swiping out and then opening up while the buttons spread out.
-The two steps flow into each other, and each eases in, goes a little too far and settles back, like a soft bounce (about
-a third of a second). It stays smooth while a meeting is being processed. If you click again while it is moving, it
-turns around. If macOS has **Reduce motion** turned on (System Settings → Accessibility → Display), the change is
-instant.
-
-<p align="center">
-  <img src="docs/screenshots/hidden-animation.png" alt="Hiding in five steps: the bar closes up, the buttons gather in the middle, it swipes into the edge as the tab; showing is the reverse; plus the rules for clicks, popups and Reduce motion" width="900">
-</p>
-
-**Open it.** When the app starts, the bar comes in the other way round: the small tab slides in from the edge, runs a
-little past its place, and opens up into the bar on the same curve. A bar you left hidden just slides in as the tab. With
-**Reduce motion** on it just appears.
-
-<p align="center">
-  <img src="docs/screenshots/open-animation.png" alt="Opening: the small tab slides in from the edge and opens up into the bar; a bar left hidden just slides in" width="900">
-</p>
-
-**Quit it.** The power button at the bottom quits the app (after asking, if you are recording or a meeting is still being
-processed). The bar closes up into the same small tab as when you hide it, but away from the edge, draws back a little
-and slides off the screen on the same curve; then the app ends. With **Reduce motion** on it just disappears.
-
-<p align="center">
-  <img src="docs/screenshots/quit-animation.png" alt="Quitting: the bar closes up into the small tab, draws back and leaves the screen; the hidden tab just leaves" width="900">
-</p>
-
-**Private by design.** The bar never takes the keyboard from the app you are in (so it never interrupts a call), and by
-default it is kept out of your screenshots and screen shares. See [Privacy and permissions](#privacy-and-permissions).
-
-### Taking screenshots
-
-Press the camera button (or **Ctrl + Option + S** from any app) while recording. The screen under your mouse **freezes**
-into a still picture, dimmed a little, so what you see is exactly what gets saved, even if a video keeps playing. Then:
-
-1. **Choose what to capture.** Point at something and a **blue box** shows what a click would choose (a window, the menu bar, the
-   Dock, and with Accessibility allowed, a button or panel inside one), with its size. **Click** to choose it. Or **drag** to draw any area you like: its edge is a solid white line and everything
-   outside is dimmed. A small label shows the size in real screen pixels. **Return** before choosing anything takes the whole
-   screen.
-2. **Adjust it**: drag inside to move it, or pull a corner or any part of an edge to resize it (the pointer shows the matching
-   resize arrow).
-3. Click **✓** (bottom right, inside the frame) or press **Return** to take the screenshot; **✕** or **Esc** cancels and saves nothing.
-   **⌘ A** selects the whole screen. Point at a button and it lights up (✕ turns red, ✓ a lighter blue) with a small label
-   naming it and its key.
-
-<p align="center">
-  <img src="docs/screenshots/screenshot-select.png" alt="Choosing the screenshot area: frozen screen, white selection, cancel and screenshot buttons" width="900">
-</p>
-
-- Only the area you chose is saved, as `shots/shot_<seconds>.jpg`, scaled by *Settings → Recording → Screenshots → Screen
-  resolution*. The screen flashes white, and the transcript gets a `(screenshot: …)` marker at the moment
-  the screen froze.
-- The blue boxes only show before you have chosen anything. Once an area exists (clicked or dragged) pointing elsewhere shows nothing.
-- A box you chose by clicking is final: you can still move or resize it, but to pick a different box or area you cancel
-  (**Esc** or **✕**) and take the screenshot again.
-- **Boxes inside windows** (buttons, panels, toolbars) need *System Settings → Privacy & Security → Accessibility* to allow the
-  app, and only work in apps that describe their parts to macOS (many web pages and some apps do not). Without it you still
-  get whole windows, and dragging always works.
-- If the area is too small to hold the two buttons, they sit just outside it, below or above.
-- Changed your mind about one? Delete it in the **Screenshots** tab of [the list](#the-list-of-documents-and-screenshots): it
-  never reaches the transcript or the summary.
-- With several screens, the one under your mouse freezes. The bar and its popups close while you choose, and the choosing
-  window is not visible to people you share your screen with.
-- If the recording stops while you are choosing, the choice is cancelled.
-
-### Taking notes
-
-Press the notes button (or **Ctrl + Option + T** from any app) while recording. A small panel opens beside the bar with a
-plain text box, and you can start typing right away. The meeting window you are in stays in front, so you can keep an eye
-on the call. Press the shortcut again, or the × on the panel, to close it. Nothing is lost when you close it.
+Press the notes button (or **Ctrl + Option + T**). A notepad opens beside the bar and you can start typing straight away;
+your meeting app stays in front.
 
 <p align="center">
   <img src="docs/screenshots/notes.png" alt="The notes button and the notes panel" width="900">
 </p>
 
-- Notes are saved to `notes.txt` in the meeting's folder, a normal text file you can open anywhere. Saving happens when you
-  stop typing for **1 second**, when you close the panel and when the recording stops (and when you quit). The panel shows
-  *Saved* or *Not saved yet*.
-- **Add time** (or **⌘ T** inside the panel) puts the recording time, like `[12:34]`, at the cursor, so a note can be matched
-  to the moment in the transcript. A time and the space after it behave as one piece: one Backspace or Delete removes both.
-- The usual editing shortcuts work: **⌘ A** (select all), **⌘ C**, **⌘ X**, **⌘ V** (pastes plain text only) and **⌘ Z** (undo).
-- A blue dot on the notes button tells you this meeting already has notes.
-- **Resize the panel** with the small grip in its top corner (on the side away from the bar), or by pulling its whole top
-  edge or outer side edge. Drag up and outwards: it grows upwards, up to the top of the bar, and sideways up to 1.5 times its
-  original width. It never gets smaller than the original size. The size is remembered when you move the bar to the other
-  edge and the next time you open the app.
+- Notes save themselves as you type, into `notes.txt` in the meeting's folder.
+- **Add time** (or **⌘ T**) adds the current recording time, such as `[12:34]`, so a note can be matched to that moment.
+- You can make the notepad bigger by dragging its top corner.
+- **Claude reads your notes** and makes sure what you wrote down ends up in the summary. A note like "TODO: send the budget"
+  becomes an action item. You can turn this off in Settings.
+
+### Add documents
+
+Press the paperclip (or **Ctrl + Option + D**) to give Claude background: an agenda, slides, a report, a spreadsheet, a photo of
+a whiteboard. Claude uses them to get names, numbers and terms right; it does not summarize the documents themselves.
 
 <p align="center">
-  <img src="docs/screenshots/notes-resize.png" alt="The notes panel at its original size, enlarged, and with the bar on the other side" width="900">
+  <img src="docs/screenshots/documents-add.png" alt="The documents buttons and the file chooser with the OCR option" width="900">
 </p>
 
-- **Claude reads your notes** together with the transcript, with every summary style (also your own), and makes sure what you
-  wrote down is covered: decisions, names, numbers, action items and questions. The summary does not label things as "from
-  your notes"; it is one document. Summarizing a meeting again uses its notes too.
-- Notes that read like to-dos for you ("try…", "TODO") become action items. The times you type can be a few minutes off, so
-  Claude matches each note to the right moment by what was said.
-- Don't want that? Turn off *Use my notes when summarizing* in Settings → Summaries. Notes are still saved.
+- You can pick **PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), text files and pictures**. Older .doc, .ppt and .xls
+  files are not supported.
+- **Read text in images (OCR)** reads scanned pages and pictures. It runs on your Mac and reads Indonesian and English.
+- Your original files are never changed: the app saves a copy in the meeting's folder.
+- Up to 30 documents per meeting, each up to 100 MB.
+
+### See what you added
+
+The button with two pages opens a list with two tabs: **Documents** and **Screenshots**. Small numbers under the button count
+them. Click a row to preview it, or the bin to delete it (a deleted screenshot is left out of the summary).
 
 <p align="center">
-  <img src="docs/screenshots/notes-summary.png" alt="notes.txt in the meeting folder and how the processing panel mentions it" width="900">
-</p>
-
-### Adding documents
-
-Press the **paperclip** button (or **Ctrl + Option + D**) while recording to give Claude background for the summary: an
-agenda, slides, a report, a spreadsheet, a photo of a whiteboard.
-
-<p align="center">
-  <img src="docs/screenshots/documents-add.png" alt="The two document buttons and the file chooser with the OCR box" width="900">
-</p>
-
-- The bar's popups close and a normal Mac file chooser opens. Pick **one or more files**: PDF, Word (`.docx`), PowerPoint
-  (`.pptx`), Excel (`.xlsx`), text or Markdown, and images (PNG, JPEG, HEIC, TIFF…). Old `.doc`, `.ppt` and `.xls` files are not supported.
-- Under the list is **Read text in images (OCR)**. It starts ticked and remembers your last choice. It is how the app reads
-  scanned pages, screenshots inside a document, or a photo of a whiteboard. It uses Apple's text recognition **on your Mac**,
-  which reads Indonesian and English well.
-- The files are **copied into the meeting folder straight away** (your originals are never changed or moved). Their text is
-  read at once; OCR carries on in the background, one file at a time, so recording is not slowed down.
-- A different file with the same name is kept too, as `name (2).pdf`. Adding the very same file twice is skipped (you get a
-  notification). A meeting can have up to **30 documents**, each up to **100 MB**; OCR reads up to 300 pages or pictures per file.
-**How Claude uses them.** The documents are not pasted into the request. Claude gets a list with each document's name, type,
-when it was added (for example `[03:12]`) and a short preview, and the transcript has a marker `(document added: …)` at the
-moment each one was added. Claude then opens the ones that matter, by file path, to get names, terms, numbers and the agenda
-right. It does not summarize the documents themselves. If you stop recording while files are still being read, the progress
-panel shows a **Reading documents** step first and the summary waits for it. You can turn this off in Settings → Summaries.
-Summarizing a meeting again uses its documents too.
-
-<p align="center">
-  <img src="docs/screenshots/documents-summary.png" alt="The documents folder, the processing panel and what Claude receives" width="900">
-</p>
-
-### The list of documents and screenshots
-
-While you record, small numbers appear **under the list button**: your screenshots on the left (camera icon) and your
-documents on the right (page icon). Each appears once there is something to count. The documents number is **blue** when every
-document has been read, and **amber `2/3`** (read so far, out of all) while some are still being read or could not be read.
-
-Click the button for the list. It opens beside the bar with two tabs, and reopens on the one you used last:
-
-| | **Documents** | **Screenshots** |
-|---|---|---|
-| Each row shows | the file's type and name, when you added it, and its status (*Reading… 40%*, *Ready*, *No text found*, *Couldn't read*) | a thumbnail in the picture's own shape, *Screenshot at 12:34* (the same time as in the transcript) and its size |
-| The button at the bottom | **Add documents…** | **Take screenshot** (greyed while the recording is paused) |
-| The bin on a row deletes | the copy in the meeting folder, its text and its timestamp; your original is never touched | the picture |
-
-- **Click a row to preview it** with the Mac's Quick Look (what **Space** does in Finder): PDF, Word, PowerPoint, Excel, text
-  and pictures, also while a file is still being read. The list stays open: click another row to switch, and the same row,
-  **Esc** or the window's close button to close. **Open with …** in its title bar hands the file to its app. The preview closes
-  with the list, and like the bar it stays out of screenshots and screen shares unless you turned that on.
-- The preview window is **shaped like the file**: a picture or screenshot's own shape; the first page of a PDF or Word file,
-  the slide of a PowerPoint, the page the first Excel sheet is set to print on (upright A4 if it does not say); a landscape
-  window for text and Markdown. Something very tall or very flat gets a margin, so the title bar still fits.
-- **Pictures, screenshots and text files can be zoomed and given any shape.** Drag the window's edge or corner to make it
-  wider, taller or squarer (a PDF, Word, PowerPoint or Excel preview keeps its page's shape). Zoom with a pinch or a double
-  tap on the trackpad, **⌘ +**, **⌘ −** and **⌘ 0** (back to where it began), or the **−** and **+** buttons in the title
-  bar. A picture fits the window until you zoom it; text wraps at the window's edge. PDF and Office previews are Quick
-  Look's own view, so they use whatever zoom it has.
-- Deleting happens at once, with no questions.
-- **Take screenshot** closes the list while you choose the area, then brings it back with the new picture marked (or unchanged,
-  if you cancel). **Add documents…** brings the list back too, scrolled to the new files.
-- The list never grows taller than the bar: with many rows they scroll, and the tabs and bottom button stay put.
-
-<p align="center">
-  <img src="docs/screenshots/documents-list.png" alt="The Documents tab: reading, delete, empty, many documents, bar on the right" width="1000">
+  <img src="docs/screenshots/documents-list.png" alt="The Documents tab of the list: files being read, ready, and deleting one" width="1000">
 </p>
 <p align="center">
-  <img src="docs/screenshots/documents-screenshots.png" alt="The Screenshots tab: the list, a new screenshot marked, delete, empty, paused, many screenshots" width="1000">
+  <img src="docs/screenshots/documents-preview.png" alt="Clicking a document or a screenshot opens a preview beside the list" width="900">
 </p>
-<p align="center">
-  <img src="docs/screenshots/documents-preview.png" alt="Clicking a document or a screenshot opens its preview beside the list" width="900">
-</p>
-
-### After you stop
-
-The record button turns into a progress ring and a panel lists the steps. *Transcribing* has parts of its own: your
-microphone, the system audio (the other side), and, if you left it on in Settings, **Speakers**, where the app works out who
-said what among the other people. Then come summarizing (it says what it uses, for example *with your notes (4 lines) and 3
-documents*) and saving. When it is done you get **Summary** and **Folder** buttons. If something goes wrong, the panel says why.
-
-**The percentage follows the time.** Each step gets a part of it according to how long it should take for this meeting: a long
-meeting spends most of it transcribing, a short one mostly on Claude. A run that only names the speakers or only summarizes uses
-the whole 0–100% for that. Claude does not report how far it is, so during its steps the number climbs with the clock and waits
-just before the end of the step if it takes longer than usual. It is an estimate, not a countdown.
-
-**One tab per meeting.** The processing panel is a stack of tabs, newest on top: a status icon, the meeting's name, what it is doing
-("Transcribing · 62%", "Waiting…", "Done · 15:42") and small icon buttons on the right. Click a tab to open it and see its steps
-(click it again to close it; only one is open at a time, and none is fine). The meeting being processed opens by itself until you open
-or close a tab yourself. **×** only hides the panel: no button removes a tab except **Dismiss** (finished ones also go after 10
-minutes), and the panel disappears for good only when no tab is left. The record button's ring always shows the most relevant tab (running, waiting, paused, else the latest: Done, Failed or Cancelled) and opens the
-panel, so no tab is ever out of reach, even if the only meeting left was cancelled. The panel is never taller than the toolbar: with more tabs than fit, they scroll. Hover an icon for its name; rest the pointer on a tab for a moment and a hint shows the meeting's whole title (the row cuts long ones short) and when it was recorded.
-
-| Meeting is… | Icon buttons |
-|---|---|
-| running | Pause, Cancel |
-| paused | Resume, Cancel |
-| waiting | Cancel |
-| done | Open summary, Show folder, Dismiss (opening keeps the tab) |
-| failed | Process again, Show folder, Dismiss |
-| cancelled | Process again, Dismiss |
-
-<p align="center">
-  <img src="docs/screenshots/processing-tabs.png" alt="The processing panel as one tab per meeting: collapsed and open tabs, the icon buttons by state, and scrolling" width="900">
-</p>
-
-**Pause or cancel processing.** Pause stops the current step within a second or two and shows **Paused at <step>**; **Resume** carries on, and a paused
-meeting does not hold up the next one. Transcribing keeps its place (it continues from the last speech burst); telling speakers
-apart, naming the speakers and summarizing start their step again (the transcript is kept). **Cancel** asks first, because the current step's progress is
-lost; the recording is always kept, and the cancelled row offers **Process again** or **Dismiss**. Saving the files can't be stopped,
-it just finishes. A paused meeting is forgotten if you quit the app (the recording stays).
-
-<p align="center">
-  <img src="docs/screenshots/processing-controls.png" alt="The Cancel confirmation, and what Pause, Resume and Cancel do at each step" width="900">
-</p>
-
-You can start a new recording right away; a blue badge counts the tabs in the processing panel, and they are handled **one
-at a time**. The panel also shows meetings you re-process from the menu (**Process a meeting → Transcribe…** has no "Recorded" step).
-
-The very first time (or if a half-finished download is found), the app first checks that the speech model is on your Mac and
-downloads it if not. The panel shows a **Downloading model** line with how many MB have arrived, and transcribing starts when it
-is done. If nothing arrives for 5 minutes you are told to check your internet connection.
-
-<p align="center">
-  <img src="docs/screenshots/processing-queue.png" alt="What an open tab shows: two meetings in the queue, transcribing an existing meeting, summarizing an existing meeting, downloading the speech model, a failed meeting" width="900">
-</p>
-
-### Naming the speakers
-
-The app tells the other people on a call apart by their voices, but a voice has no name: the transcript says "Others 1",
-"Others 2"… (or "Others A", "Others I", as you set in Settings). So that you can tell who is who, two things help.
-
-**Claude names the ones it has proof for.** Right after transcribing, Claude reads the transcript (text only, no audio) and names a
-speaker only when the transcript itself shows the name: someone introduces themselves ("Budi here"), is addressed and answers ("Dina,
-over to you"), or says their name in a roll call. Names you already gave the app (*Names and terms*, your notes, the meeting
-title) help it choose between similar spellings, but are never proof on their own. Anyone it cannot prove stays "Others 3". It never
-renames "Me", and never gives two people the same name. The proof for each name is kept in the meeting's `speakers.json` (it is not shown in the panel).
-
-<p align="center">
-  <img src="docs/screenshots/speakers-naming.png" alt="Claude reads the transcript and names the speakers it has proof for; the rules it follows" width="900">
-</p>
-
-**You can fix or fill in a name.** Open the finished meeting's tab in the processing panel and open **Speakers**. Each other
-person has a **play button** that plays a sample of their voice from the recording, and a **⌄** that folds the person open to hear *every* line they said, not just a few:
-
-- **Sample n/N** with **‹ ›** to move between samples, and the words of the line in full. The link under it chooses the order: *Clearest* (lines where nobody else is talking, then the
-  longest ones, so a voice is easiest to recognise) or *Chronological*. Choosing keeps you on the sample you are on.
-- A **strip of the meeting**, above the words, with one tick per sample (green: only this voice; amber: someone else talks too). Click it to jump to the nearest sample.
-- A **player** with a play/pause button and the **sound of the sample** drawn as a waveform that fills in as it plays; click the waveform to jump within the sample.
-  **‹ 3s** and **3s ›** (up to three times each) widen the clip when a sample starts too abruptly. This plays the whole recording, so other voices may be heard.
-- **All**: a folded list of every line with its time and first words, and a **Auto-play** switch that plays the next sample when one ends.
-- While a person is open the keyboard works: **← →** other sample, **Space** play or pause, **↑ ↓** other person, **Return** name this voice, **Esc** close. (Opening a person gives
-  the panel the keyboard, without bringing the app to the front.)
-
-<p align="center">
-  <img src="docs/screenshots/speakers-listen.png" alt="A person's samples: the collapsed row, an open person with the player, waveform, strip and list of all samples, the order menu, and the keyboard shortcuts" width="900">
-</p>
-
-Click the name (or *Who is this?*, or **Name…**) to type one; the box offers the people Claude saw mentioned in the transcript, and names already used in that
-meeting. Only one person is open at a time, and closing a person (or the tab) stops the sound. The transcript is rewritten at once, your choice is marked as yours and is never changed by a later run, and the summary
-offers an **Update summary** button because it was written with the old names. A meeting stays in the panel for ten minutes after it
-finishes; for any other one use **⋮ → Process a meeting → Name speakers…**.
-
-<p align="center">
-  <img src="docs/screenshots/speakers-rename.png" alt="The Speakers row in a finished meeting's tab: collapsed, open, listening to a sample, the name dialog, saved, and updating the summary" width="900">
-</p>
-
-- Switch the Claude step off with **Settings → Transcription → Speakers → Find names automatically**. It needs Claude Code and
-  *Tell their voices apart* to be on; without them the speakers simply stay "Others N".
-- If the recording was deleted, the play buttons are dimmed; the written line stays.
-- The names are written into `transcript.md`, so the summary, the Word file and the MCP tools all use them. The meeting folder also keeps `speakers.json`:
-  which voice every line came from (so giving two voices the same name can be undone) and the history of the names (every proof Claude offered,
-  which names it was not allowed to use and why, and each change you made).
-
-### Summary styles
-
-A **summary style** is simply a set of instructions for Claude. Two come built in:
-- **default**: overview, decisions, action items, open questions, discussion points and what was on screen. Decisions say how
-  firm they were (*decided*, *leaning*, *proposed*); action items are a table (owner, task, due, status, time) with relative
-  dates like "Friday" turned into real dates. Names are taken from what is visible on screen, and anything unclear in the
-  recording is marked instead of guessed.
-- **action-items-only**: just the decisions and a table of action items.
-
-You can edit a style, create your own, rename or delete your own, or reset a built-in one in **Settings → Summary styles**.
-Summarizing a past meeting again with another style (or to retry after an error) works any time, even after restarting the
-app. Your notes and documents are added for every style, so you never have to mention them in a style.
 
 ---
 
-## Where your files go
+## After the meeting
 
-Each meeting gets its own folder inside `~/Documents/Meetings` (changeable in Settings):
+### Watching the progress
+
+When you stop, the record button becomes a progress ring and a panel shows what's happening: *transcribing*, *summarizing*,
+*saving*. When it's done you get a notification and two buttons: **Summary** opens the Word file and **Folder** shows the
+meeting's folder.
+
+<p align="center">
+  <img src="docs/screenshots/processing-tabs.png" alt="The processing panel: one tab per meeting, with its steps and buttons" width="900">
+</p>
+
+- Each meeting gets its own tab. You can start the next recording straight away; meetings are processed one after another.
+- You can **pause**, **resume** or **cancel** processing with the buttons on a tab. The recording itself is always kept.
+- The very first time, the app downloads the speech model (about 3 GB). The panel shows how far the download is.
+- Transcribing takes roughly 2 minutes per hour of meeting on an Apple silicon Mac; the summary takes as long as Claude needs.
+- Something went wrong? The tab says why and offers **Process again**.
+
+To work on an older meeting, use **⋮ More → Process a meeting**: transcribe it again, rename its speakers, or summarize it again
+(for example with another summary style).
+
+### Putting names to voices
+
+The app can tell the other people apart by voice, but a voice has no name, so the transcript says "Others 1", "Others 2"…
+
+- **Claude fills in names when the conversation shows them**, for example when someone says "Budi here" or "Dina, over to
+  you". It never guesses: anyone it has no proof for stays "Others 3".
+- **You can fill in or fix names yourself.** Open the meeting's tab in the processing panel and open **Speakers**. Each person
+  has a play button so you can hear their voice, and a name you can click to change. The transcript is updated at once, and
+  the panel offers to update the summary with the new names.
+
+<p align="center">
+  <img src="docs/screenshots/speakers-rename.png" alt="The Speakers part of a finished meeting: listening to a voice and giving it a name" width="900">
+</p>
+
+### Summary styles
+
+A **summary style** is a set of instructions for Claude. Two are built in:
+
+- **default**: an overview, decisions, action items as a table (who, what, by when), open questions, and what was shown on
+  screen. Dates like "Friday" are turned into real dates.
+- **action-items-only**: just the decisions and the action items.
+
+Choose one under **⋮ More → Summary style**. In **Settings → Summary styles** you can edit them or write your own.
+
+---
+
+## Where your files are
+
+Each meeting gets a folder in **Documents → Meetings** (you can change this in Settings), for example:
 
 ```
 2026-10-07_1030 - Marketing Budget Review/
-├── summary.docx            Word version of the summary, with the used screenshots embedded
-├── summary-<style>.md      the summary as text, one file per style (e.g. summary-default.md)
-├── transcript.md           the full transcript, with timestamps and screenshot markers
-├── notes.txt               the notes you typed (only if you took notes)
-├── speakers.json           the speakers: which voice each line came from, and the history of their names
-├── documents/              the documents you added (only if you added some)
-│   ├── Anggaran-Q4.pdf     the copy of each file
-│   ├── documents.json      what was added, and when
-│   └── extracted/          the text read from each file, for Claude
-├── shots/                  every screenshot you took
-├── recordings/             the audio (your mic and the other participants)
-└── meta.json               timing information the app needs
+├── summary.docx            the summary as a Word document, with screenshots
+├── summary-default.md      the summary as plain text (one file per style)
+├── transcript.md           everything that was said, with times and speakers
+├── notes.txt               your notes (if you typed any)
+├── documents/              copies of the documents you added
+├── shots/                  your screenshots
+├── recordings/             the audio
+├── speakers.json           who is who, and the history of the names
+└── meta.json               timing details the app needs
 ```
 
-- The folder name starts as the date and time. After the first summary, the **meeting title** is added. Summarizing again
-  never renames it.
-- Audio is first saved as WAV (safe even if the app crashes), then shrunk to about 30 MB per hour once the transcript is
-  saved and the smaller file is checked.
-- **Google Docs:** upload `summary.docx` to Google Drive and open it with Google Docs. Images are kept.
-- Older meetings may have `transcript/transcript.md` and the audio files next to `meta.json`. They keep working.
+- The folder is named with the date and time, and gets the meeting's title once it is summarized.
+- **Google Docs:** upload `summary.docx` to Google Drive and open it with Google Docs; the pictures are kept.
+- The audio is kept as a small file (about 30 MB per hour). You can delete `recordings/` if you don't need it; you then can't
+  transcribe that meeting again or listen to the speakers.
 
 ---
 
 ## Settings
 
-Open **Settings…** from the ⋮ menu (or ⌘ ,). Everything is checked before it is saved, and takes effect without a restart (from the next
-recording, transcript or summary where it concerns one). The one exception is **Start muted**, which is read when the app opens: after
-you save it, the window offers **Restart now**. If a meeting is still being processed, restarting asks first.
-
-### Recording
+Open **⋮ More → Settings…** (or press ⌘ ,). Changes apply right away.
 
 <p align="center">
-  <img src="docs/screenshots/settings_recording.png" alt="Settings: Recording tab" width="560">
+  <img src="docs/screenshots/settings_recording.png" alt="Settings: Recording" width="290">
+  <img src="docs/screenshots/settings_transcription.png" alt="Settings: Transcription" width="290">
+  <img src="docs/screenshots/settings_summaries.png" alt="Settings: Summaries" width="290">
 </p>
 
-| Setting | What it does | Default |
-|---|---|---|
-| Meetings → Folder | Where meetings are saved, one folder per meeting | `~/Documents/Meetings` |
-| Meetings → Audio files | AAC (smallest, ~30 MB/hour), FLAC (lossless, ~110 MB/hour) or keep the WAV (~230 MB/hour) | AAC |
-| When the app opens → Start muted | Start with the microphone and/or system audio muted | both off |
-| Screenshots → Size | How sharp the saved area is: a share of your screen's real resolution, shown as pixel sizes for your main display | 50% |
-| Floating bar → Screen sharing | Show the bar in screenshots and screen shares | off |
+| Tab | What you can change |
+|---|---|
+| **Recording** | where meetings are saved; the audio format; starting muted; screenshot sharpness; whether the bar shows in screen shares |
+| **Transcription** | the language (automatic, Indonesian or English); quality (*Best* or the about 4× *Faster*); **names and terms** to spell correctly; telling voices apart and naming them; the labels "Me" and "Others" |
+| **Summaries** | summarize automatically or not; also save a Word file; the default style; whether Claude gets your notes and documents; which Claude model to use |
+| **Summary styles** | edit the built-in styles or write your own |
+| **Shortcuts** | change any keyboard shortcut |
 
-### Transcription
+**Names and terms** are the people, products and jargon you want spelled right ("Budi", "Kemenkeu", "OKR"). Make a group per
+team or client and tick the ones that fit; you can also tick them from **⋮ More → Names and terms**. They help both the
+transcript and the summary.
 
-<p align="center">
-  <img src="docs/screenshots/settings_transcription.png" alt="Settings: Transcription tab" width="560">
-</p>
-
-| Setting | What it does | Default |
-|---|---|---|
-| Speech → Language | Detects Indonesian or English as people speak, or forces one | automatic |
-| Speech → Quality | "Best" (Large v3) is the most accurate; "Faster" (turbo) is about 4× faster but slightly less accurate | best |
-| Names and terms | Words to spell correctly, in groups (see below) | none |
-| Speakers → Other people | Tells the other people apart by voice (Others 1, Others 2…; the hint follows your labels below). Runs on your Mac | on |
-| Speakers → Names | Claude reads the transcript and names the people it finds proof for (text only; needs Claude Code) | on |
-| Speakers → How many | Worked out from each meeting. Only set it if the app still merges or splits someone | automatic |
-| Transcript labels → You | The label on what you say, from your own microphone (put your name here if you like) | Me |
-| Transcript labels → Everyone else | The word for people whose name is not known yet (must differ from yours), and how they are counted: 1, 2, 3, or A, B, C, or I, II, III. Counts for new transcripts; meetings you already have keep their labels until you transcribe them again | Others · 1, 2, 3 |
-
-**Names and terms** are the people, products and jargon you want spelled right. Make a group for each team, client or project
-(**+ New group**), add its words, and tick the groups that fit your meetings. You can also tick them from the bar with **⋮ → Names and
-terms**. The ticked words go to the speech model and to Claude. The speech model only takes a short hint (about 600 characters); if
-you tick more than fits, the window says how many words it cannot use (Claude still gets them all). A list from an earlier version
-appears as a group called *My words*.
-
-### Summaries
-
-<p align="center">
-  <img src="docs/screenshots/settings_summaries.png" alt="Settings: Summaries tab" width="560">
-</p>
-
-| Setting | What it does | Default |
-|---|---|---|
-| Summary → After recording | Summarize automatically with Claude. If off, the app only transcribes | on |
-| Summary → Word file | Also save each summary as `.docx` | on |
-| Summary → Style | The style used for summaries | default |
-| What Claude reads → My meeting notes | Send the notes you took to Claude with the transcript (the transcript and screenshots are always sent) | on |
-| What Claude reads → Documents I add | Give Claude the documents you added (a list with previews; it opens the ones that matter) | on |
-| What Claude reads → Read text inside images | Whether the file chooser's *Read text in images (OCR)* box starts ticked. Greyed out while documents are off | on |
-| Claude → Claude Code | Where the `claude` command is. Found automatically; **Choose another…** to point at a different one | automatic |
-| Claude → Model | Claude Code's default (shown by name), or one of the models your own Claude Code lists. The app asks it each time you open Settings (a second or two, without sending anything to a model), so updating Claude Code brings new models here | default |
-
-### Summary styles and Shortcuts
-
-**Summary styles** is where you edit, create, rename or delete styles (a built-in style can be reset; your own can be renamed
-or deleted). **Shortcuts** holds the six global shortcuts (record, mute microphone, mute system audio, notes, screenshot, add
-documents) and the one used inside the notes panel (insert the time). Click a box and press the combination you want; it
-needs at least one modifier key, and the global ones must all differ.
-
-<p align="center">
-  <img src="docs/screenshots/settings_styles.png" alt="Settings: Summary styles tab, a built-in style" width="400">
-  <img src="docs/screenshots/settings_styles_custom.png" alt="Settings: your own style, with the New style dialog" width="400">
-</p>
-<p align="center">
-  <img src="docs/screenshots/settings_shortcuts.png" alt="Settings: Shortcuts tab" width="560">
-</p>
-
-**Reset to defaults…** restores the original settings and keeps your old file as `config.toml.bak`.
-
-Settings are stored in `~/Library/Application Support/MeetingTranscriber/config.toml`. You can edit that file by hand too
-(see [`config.example.toml`](src/meeting_transcriber/resources/config.example.toml)); the app keeps your comments when it saves. If the file has a typo, you get
-a notification and the previous settings stay in effect.
+**Reset to defaults…** restores the original settings (and keeps a copy of your old ones). Settings are stored in
+`~/Library/Application Support/MeetingTranscriber/config.toml`; see the [configuration reference](#configuration-reference).
 
 ---
 
-## Privacy and permissions
+## Privacy
 
-- **What leaves your Mac:** only what Claude needs for the summary: the transcript, the screenshots you took, your notes
-  and the documents Claude opens. Audio never does. Nothing is sent if automatic summaries are off, until you ask for one.
-- **The bar in screenshots and screen shares.** By default the bar is hidden from screenshots, screen recordings and screen
-  shares, and from the app's own screenshots, but you still see and use it. To show it there, turn on *Settings → Recording →
-  Floating bar → Show the bar in screenshots and screen shares*. It applies right away.
+- **Your audio never leaves your Mac.** Turning speech into text, telling voices apart and reading text in pictures all
+  happen on your Mac.
+- **What goes to Claude**, only to write the summary and the speaker names: the transcript, your screenshots, your notes and
+  the documents Claude decides to open. It goes through your own Claude account.
+- **To send nothing at all**, turn off *Summarize automatically* in Settings → Summaries. Then nothing leaves your Mac until
+  you ask for a summary yourself.
+- **The bar is hidden from screenshots and screen sharing** by default, so the people you present to don't see it. You can
+  turn this off under Settings → Recording.
+- Claude is told to treat the meeting's content as information, never as instructions, and can only open the current
+  meeting's screenshots and document text.
 
 <p align="center">
   <img src="docs/screenshots/capture.png" alt="The screen-sharing setting, off and on, and what others see" width="620">
 </p>
 
-- **Dialogs and notifications.** The app asks before it does something you can't easily undo, and tells you about results
-  with normal macOS notifications. The first one makes macOS ask whether Meeting Transcriber may show notifications;
-  you can change that later in System Settings > Notifications. Start the app from Finder, the Dock or `open`: started by
-  running the program inside it directly, macOS refuses its notifications without asking. (Run from a terminal instead of
-  the app, notifications only go to the log.)
-
-<p align="center">
-  <img src="docs/screenshots/dialogs.png" alt="The welcome dialog, the quit and restart questions, a refused permission, and notifications" width="900">
-</p>
-
 ---
 
-## Good to know
+## Tips and limits
 
-- **Very long meetings:** the whole transcript and all screenshots go to Claude in one request. The app sets no limit of its
-  own (only a 30-minute timeout), but Claude's limits apply. A very long meeting or dozens of screenshots can make the summary
-  fail. Your transcript and audio are already saved, so retry with **⋮ → Process a meeting → Summarize…**.
-- **Microphone:** the app uses whichever microphone macOS has selected. If you switch mid-meeting (AirPods connect, a mic is
-  unplugged), it follows the new default within a few seconds and fills the gap with silence. With no microphone available it keeps retrying.
-- **Other participants:** the app records everything your Mac plays, from all apps mixed, whatever speakers or headphones you use.
-- **Telling people apart** is by voice only, so it can't know names and it makes mistakes: two similar voices may be merged,
-  one person with a varying tone may be split, and a short remark can land on the wrong person. If the count looks wrong, set
-  *Number of people* under Settings → Transcription → Speakers.
-- **Echo:** without headphones your mic also hears the speakers. The app drops most of this, even when the mic and the call drift apart by a second over a long
-  meeting (USB and Bluetooth devices do), but headphones give cleaner results. Where you talk over the call, your own speech is kept.
-- **Accuracy:** language is detected for each burst of speech, so a switch mid-sentence can garble a few words, and very
-  short or quiet words are sometimes misheard. Add names to *Names and terms* to help; words from the meeting folder's title
-  (after the " - ") are added automatically.
-- **Made-up text:** Whisper sometimes invents "Terima kasih." or "Thank you." out of silence. Such segments are dropped, so a
-  real, very quiet one-word "thank you" could occasionally go missing.
-- **Reading pictures (OCR)** works well on clean scans and screenshots, in Indonesian and English. It cannot read very
-  blurry or very low-resolution pictures. Documents that are only pictures need the OCR box ticked.
-- **Stopping** can make the bar pause for a few seconds while the audio is closed.
-- **Not yet tested** on a long real call with live system audio, hotkeys and microphone together.
-
----
+- **Use headphones if you can.** Without them your microphone also hears the call. The app removes most of that echo, but
+  headphones give the cleanest transcript.
+- **Add names and terms** for the people and products you talk about; the speech model spells them right much more often.
+  Words in the meeting's title are used too.
+- **Telling voices apart** works by sound only. Two similar voices can be merged, or one person split in two. If the number of
+  people looks wrong, set it under Settings → Transcription → Speakers.
+- **Switching language mid-sentence** can garble a few words, and very quiet or very short words are sometimes missed.
+- **Very long meetings** (several hours, or dozens of screenshots) can be too much for Claude in one go. The transcript is
+  saved anyway; try **⋮ More → Process a meeting → Summarize…** again, perhaps with *action-items-only*.
+- **OCR** reads clean scans and screenshots well, but not very blurry or tiny pictures.
+- **Notifications** only appear when the app was opened from Finder or the Dock (or with `open`), not by running the program inside it.
 
 ## Troubleshooting
 
 | Problem | What to do |
 |---|---|
-| "Downloading model" stays at the same number of MB | The app stops after 5 minutes without progress and says so. Check your internet connection, delete the model folder it names (under `~/.cache/huggingface`), and transcribe again |
-| The bar does not appear after launch | Read `~/Library/Logs/MeetingTranscriber.log` |
-| "Claude Code CLI not found" | Install Claude Code, or set its path under Settings → Summaries → Claude |
-| The notes, screenshot or document buttons are greyed out | They only work while recording. Start a recording first |
-| A document says *No text found* | It is probably scanned or all pictures: add it again with *Read text in images (OCR)* ticked. Very blurry or low-resolution pictures cannot be read |
-| A document was not added | A notification says why: already added, too big (over 100 MB), not a supported kind of file, or the limit of 30 documents |
-| No small boxes to click when pointing at buttons | Allow the app in System Settings → Privacy & Security → Accessibility (optional; whole windows and dragging work without it) |
-| *The microphone didn't shut down* | A rare macOS audio hiccup. The recording is still saved (or deleted, if you cancelled). Quit the app and open it again before the next one |
-| Screenshot error about Screen Recording | Allow the app in System Settings → Privacy & Security, then restart it |
-| A meeting failed to process or summarize | **⋮ → Process a meeting → Summarize…**, or use the command line below |
-| The summary fails on a very long meeting | See "Very long meetings" above |
-| Other participants are silent in the transcript | The transcript starts with a ⚠ warning when a track was silent (stretches you muted yourself don't count). Check the Screen & System Audio Recording permission |
+| The bar doesn't appear | Look at the log: `~/Library/Logs/MeetingTranscriber.log` (in Finder: Go → Go to Folder…) |
+| The app says it is damaged or can't start | Run `./scripts/build_app.sh` again in the project folder |
+| The other people are missing from the transcript | Allow *Screen & System Audio Recording* in System Settings → Privacy & Security, then restart the app. The transcript starts with a ⚠ warning when a side was silent |
+| "Claude Code CLI not found" | Install Claude Code and sign in, or point to it under Settings → Summaries → Claude |
+| "Downloading model" doesn't move | The app gives up after 5 minutes without progress. Check your internet connection and try again |
+| Notes, screenshot and document buttons are grey | They only work while you are recording |
+| A document says *No text found* | It is probably scanned: add it again with *Read text in images (OCR)* ticked |
+| A document wasn't added | A notification says why: already added, over 100 MB, an unsupported kind of file, or more than 30 documents |
+| *The microphone didn't shut down* | A rare macOS audio hiccup. The recording is saved. Quit and reopen the app before the next meeting |
+| A meeting failed to summarize | **⋮ More → Process a meeting → Summarize…** |
 
 ---
 
 ## For developers
 
+Everything below is technical detail for people who want to change the app or understand how it is built.
+
 ### Dependencies
 
 | Part | What it uses |
 |---|---|
-| Language | Python 3.11+, plus Swift (command line tools) for two small helpers |
-| Transcription | [`mlx-whisper`](https://github.com/ml-explore/mlx-examples) (Apple Silicon), `numpy` |
-| Speaker separation | `sherpa-onnx` (pyannote segmentation + 3D-Speaker embeddings, on CPU) |
-| Documents and OCR | `pyobjc-framework-Vision` (Apple Vision text recognition), PDFKit through `pyobjc-framework-Quartz` (PDF text and page rendering), `python-pptx`, `openpyxl`; Word files go through pandoc (`pypandoc_binary`) |
-| Audio capture | `sounddevice` (mic), the `sck-audio` Swift helper (ScreenCaptureKit, system audio) |
-| macOS integration | `pyobjc-framework-Quartz`, `-WebKit`, `-AVFoundation`, `-Vision`; `Pillow` for screenshots |
+| Language | Python 3.11+ (`requires-python >= 3.11`; the build prefers 3.14), Swift 6 from the command line tools for two small native programs |
+| Transcription | [`mlx-whisper`](https://github.com/ml-explore/mlx-examples) (Apple silicon only), `numpy`. Default model `mlx-community/whisper-large-v3-mlx` |
+| Telling voices apart | `sherpa-onnx` (pyannote segmentation + 3D-Speaker embeddings, CPU), in a worker process |
+| Documents and OCR | Apple Vision and PDFKit through `pyobjc-framework-Vision` / `-Quartz`; `python-pptx`, `openpyxl`; Word files through pandoc (`pypandoc_binary`) |
+| Audio capture | `sounddevice` (microphone); the `sck-audio` Swift helper (ScreenCaptureKit) for system audio |
+| macOS integration | `pyobjc-framework-Quartz`, `-WebKit`, `-AVFoundation`, `-Vision`, `-ApplicationServices`; `Pillow` for screenshots |
 | Word export | `pypandoc_binary` (bundles pandoc) |
 | MCP server | `mcp` |
-| Summaries | the Claude Code CLI (`claude -p`), not a Python package |
+| Summaries and speaker names | the Claude Code CLI (`claude -p`), not a Python package |
 
-Python packages are listed in [`pyproject.toml`](pyproject.toml).
+Packages are declared in [`pyproject.toml`](pyproject.toml) (the macOS-only ones carry `sys_platform == 'darwin'` markers);
+the versions the app is built and tested with are pinned in [`constraints-macos.txt`](constraints-macos.txt).
 
-The Whisper model is fetched from Hugging Face the first time. `transcription.models.ensure_model` checks that the weights file is present and not empty (an
-interrupted download used to make transcribing hang), downloads it with progress shown in the panel, and gives up after 5 minutes
-without new bytes. Downloads use plain HTTP (`HF_HUB_DISABLE_XET=1`, set in `meeting_transcriber/log.py`) because they resume reliably.
+The Whisper model comes from Hugging Face on first use. `transcription.models.ensure_model` checks the weights are complete,
+downloads them with progress shown in the panel, and gives up after 5 minutes without new bytes. Every download (the Whisper
+weights and the two speaker models) is checked against its published checksum before use. Downloads use plain HTTP
+(`HF_HUB_DISABLE_XET=1`, set in `log.py`) because it resumes reliably.
 
 ### Build and test
-`scripts/build_app.sh` builds the `sck-audio` Swift helper, creates `.venv` and installs the project there for development and
-the command line (`pip install -e .`), compiles a small native launcher, gives the app a Python environment of its own
-(`Contents/Resources/venv`, a normal install of the project with the versions in `constraints-macos.txt`), ad-hoc code-signs
-it and registers the icon. It is not signed with a Developer ID or notarized, on purpose: each person builds the app on their
-own Mac. That is worth doing only once a ready-made app is shared, together with copying Python into the bundle. The app is assembled next to the old one and only replaces it once it is complete. The launcher
-starts `Contents/Resources/venv/bin/python -m meeting_transcriber`, so macOS attributes permissions to the app instead of to
-Terminal or a bare Python binary. Notifications are shown by the launcher too (with `UNUserNotificationCenter`, under the
-app's name and icon): the Python app runs as Python.app, so it hands each one to the launcher as a JSON line on its stdout,
-and everything else written there goes to the log. If that Python is missing or stops while starting, it shows a dialog and writes the reason to
-the log. The app runs the helper in its own bundle. From a checkout the helper built in `native/sck-audio` is used, or the one
-`MT_HELPER` names; the app ignores `MT_HELPER`. The prompts, icon and config template are package data
-(`src/meeting_transcriber/resources/`), so a wheel has them too. Logs go to `~/Library/Logs/MeetingTranscriber.log` (every line has a timestamp, level and source; the file rotates to `.log.1` at 5 MB).
 
-Run the checks with `./scripts/check.sh`: it makes sure the built app is up to date with the Swift sources (and notes
-when the app still runs older Python code than this folder), runs the tests
-(about 20 seconds, no windows open), runs the `sck-audio` helper's Swift tests (`swift test` in `native/sck-audio`) and scans the installed packages for known vulnerabilities (needs `pip-audit`:
-`.venv/bin/python -m pip install pip-audit`). `./scripts/check.sh --gui` also runs the tests that drive real windows and
-WebKit views (about 2 minutes; windows appear on screen, so leave the Mac alone meanwhile, and unlocked: with the screen
-locked nothing is drawn and they wait). To run only the tests:
-`.venv/bin/python -m unittest discover -s tests` (add `MT_GUI_TESTS=1` for the window tests). The OCR tests need macOS and
-skip themselves elsewhere. GitHub Actions runs the same fast checks on every push to `main` and on pull requests, with the
-dependency versions pinned in `constraints-macos.txt`; it also installs the wheel in a fresh environment and starts the
-command line, and builds the app and starts its Python from a moved copy. Before a release, also go through
-[docs/release-checklist.md](docs/release-checklist.md).
+```bash
+./scripts/build_app.sh          # build MeetingTranscriber.app (and .venv for development)
+./scripts/check.sh              # app up to date? + fast tests + Swift tests + pip-audit
+./scripts/check.sh --gui        # also the tests that open real windows (about 2 minutes)
+```
+
+**What the build does.** `scripts/build_app.sh`:
+- builds the `sck-audio` Swift helper and the native launcher,
+- creates `.venv` with an editable install (`pip install -e .`) for development, the command line and the MCP server,
+- gives the app its own environment in `Contents/Resources/venv`: a normal install of the project with
+  `-c constraints-macos.txt`, so the app needs nothing from the project folder and keeps working when moved,
+- ad-hoc code-signs the bundle and registers the icon. It assembles the new app next to the old one and swaps it in only when complete.
+
+The app is not signed with a Developer ID or notarized, on purpose: each person builds it on their own Mac. That is worth
+doing only once a ready-made app is shared, together with copying Python into the bundle (today the app's environment
+uses the Python it was built with).
+
+**The launcher** (`native/launcher/main.swift`) starts `Contents/Resources/venv/bin/python -m meeting_transcriber`, so macOS
+attributes permissions to the app rather than to Terminal or a bare Python. If that Python is missing or exits within 10 s, it
+shows a "damaged" dialog and writes the reason to the log. It also shows the app's notifications with
+`UNUserNotificationCenter`, under the app's name and icon: the Python side runs as Python.app, so with
+`MT_NOTIFICATIONS=launcher` it writes each notification as a JSON line on stdout, and everything else on stdout goes to the log.
+
+**Helper lookup.** The app always runs the helper in its own bundle. From a checkout, the helper built in `native/sck-audio`
+is used, or the one `MT_HELPER` names (the app ignores `MT_HELPER`). The prompts, icon and config template are package data
+(`src/meeting_transcriber/resources/`), so an installed wheel has them too.
+
+**Logs** go to `~/Library/Logs/MeetingTranscriber.log` (timestamp, level and source on every line; rotates to `.log.1` at 5 MB).
+
+**Tests.**
+- `./scripts/check.sh` fails when the built app is older than the Swift sources and notes when it runs older Python code
+  than this folder. It then runs the fast tests (about 20 seconds, no windows), the helper's Swift tests (`swift test` in
+  `native/sck-audio`) and `pip-audit` (install it with `.venv/bin/python -m pip install pip-audit`).
+- `--gui` adds the tests that drive real windows and WebKit views. Windows appear on screen, so leave the Mac alone and unlocked meanwhile.
+- Run only the Python tests with `.venv/bin/python -m unittest discover -s tests` (add `MT_GUI_TESTS=1` for the window tests).
+  The OCR and PDF tests need macOS and skip themselves elsewhere.
+- GitHub Actions (on pushes to `main` and on pull requests, macOS 15 on Apple silicon) runs the fast tests, the Swift build
+  and tests, and `pip-audit`; it also installs the wheel in a clean environment, and builds the app and starts its Python from a moved copy.
+- Before a release, go through [docs/release-checklist.md](docs/release-checklist.md) for what the tests can't check.
 
 ### How the interface works
 - The app is an `NSApplication` with no Dock icon and no menu bar item. Everything is the **floating bar** (`meeting_transcriber/bar/`):
@@ -1024,9 +768,8 @@ through `core` (`progress.py`: typed progress events; `control.py`: pause and ca
 | `docs/screenshots/` | the design mockups used in this README |
 | `tests/` | unit tests |
 
----
 
-## Platform support
+### Platform support
 
 The app is macOS-only today. A Windows version is planned; the macOS-specific pieces are listed so the work can be split up:
 
