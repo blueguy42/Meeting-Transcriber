@@ -1,6 +1,6 @@
 """The list of this recording's documents and screenshots, in two tabs."""
 
-from Foundation import NSMakePoint
+from Foundation import NSMakePoint, NSMakeRect
 
 from .constants import POPUP_PAD
 from .popup import Popup
@@ -9,7 +9,7 @@ from .surfaces import screen_of
 
 
 class DocsPopup(Popup):
-    """The documents and screenshots list popup. Clicking a row previews its file (Quick Look) beside the list."""
+    """The documents and screenshots list popup. Clicking a row shows its file in Quick Look."""
 
     kind = "docs"
 
@@ -18,12 +18,14 @@ class DocsPopup(Popup):
         self.tab = "docs"  # "docs" | "shots": the one you used last
         self.reveal = None  # the item just added: the list scrolls to it (a new screenshot is also marked)
         self.preview = Preview(self._preview_closed)
+        self.pictures = {}  # row id -> its picture or file icon (x, y, w, h in the page), for the preview's zoom
 
     def build(self) -> None:
         self.surface = self.bar.popup_surface(self.kind)
 
     def reset_hit_state(self) -> None:
         self.rows = []
+        self.pictures = {}
         self.hover = -2
 
     def toggle(self) -> None:
@@ -96,8 +98,15 @@ class DocsPopup(Popup):
             return
         path = self.bar.host.overlay_docs_file(*key)
         if path is not None:
-            self.preview.show(key, path, self.surface.panel.frame(), self.bar.side, self.bar.visible_frame(), self.bar.capturable)
+            self.preview.show(key, path, self.bar.capturable, self._picture_on_screen(item_id))
             self.render_list()
+
+    def _picture_on_screen(self, item_id: str):
+        if item_id not in self.pictures:
+            return None
+        x, y, w, h = self.pictures[item_id]
+        f = self.surface.panel.frame()  # (the page's y runs down from the panel's top, the screen's up)
+        return NSMakeRect(f.origin.x + x, f.origin.y + f.size.height - (y + h), w, h)
 
     def position(self, x, w, h, f, top, bottom):
         return x, bottom - self.bar.pad  # the list's bottom edge lines up with its button's
@@ -115,6 +124,7 @@ class DocsPopup(Popup):
         op = msg["op"]
         if op == "rects":
             self.rows = self.parse_rows(msg)
+            self.pictures = {r["from"]["id"]: tuple(float(r["from"][k]) for k in "xywh") for r in msg.get("rows", []) if r.get("from")}
             if self.wanted:
                 self.hover = -2  # the page was redrawn: light up what is under the pointer again
                 self.pointer()

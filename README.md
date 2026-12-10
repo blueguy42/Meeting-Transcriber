@@ -239,13 +239,10 @@ a whiteboard. Claude uses them to get names, numbers and terms right; it does no
 ### See what you added
 
 The button with two pages opens a list with two tabs: **Documents** and **Screenshots**. Small numbers under the button count
-them. Click a row to preview it, or the bin to delete it (a deleted screenshot is left out of the summary).
+them. Click a row to preview it (the same Quick Look window you get by pressing Space in Finder), or the bin to delete it (a deleted screenshot is left out of the summary).
 
 <p align="center">
   <img src="docs/screenshots/documents-list.png" alt="The Documents tab of the list: files being read, ready, and deleting one" width="1000">
-</p>
-<p align="center">
-  <img src="docs/screenshots/documents-preview.png" alt="Clicking a document or a screenshot opens a preview beside the list" width="900">
 </p>
 
 ---
@@ -475,9 +472,10 @@ is used, or the one `MT_HELPER` names (the app ignores `MT_HELPER`). The prompts
   JSON. Because these panels are never the active window, WebKit does not report the mouse, so Python reads the pointer
   position (global and local mouse monitors, plus a 60 Hz poll while it is over a panel), tells the pages what is hovered and
   sets the pointing-hand cursor itself. Lists are updated in place, never redrawn under the pointer, so clicks are not lost.
-- The list's preview (`meeting_transcriber/bar/preview.py`) is the app's own non-activating panel holding Quick Look's `QLPreviewView`, rather than
-  the shared `QLPreviewPanel`, so it opens without taking the front from the meeting app and can be hidden from screenshots like the other panels.
-  `bar/shape.py` reads each file's width-to-height ratio, which sizes the window.
+- The list's preview is Quick Look's shared `QLPreviewPanel`, the one Finder uses (`meeting_transcriber/bar/preview.py`). It is given the
+  non-activating style, so it takes the keyboard (Esc) without taking the front from the meeting app, and it follows the bar's
+  screen-sharing setting. It is kept above the bar and the list, which would otherwise take pinches where they overlap it, and it
+  zooms out of the row's picture (`from` in the page's `rects` message). It only draws when ordered front with `makeKeyAndOrderFront:`.
 - Panels are hidden from screenshots with `NSWindowSharingNone` (the *Show the bar in screenshots* setting rebuilds them).
   Tooltips float one level above popups, and the device-changed toast (`show_toast`, `meeting_transcriber/recording/device_toast.py` decides its wording) one above those.
   The recorder calls `on_device_change(track, device)` from its watcher threads; the app moves it to the main thread. The bar's position, hidden state and the notes panel size are kept in `overlay.json`
@@ -750,7 +748,7 @@ through `core` (`progress.py`: typed progress events; `control.py`: pause and ca
 | Path | Purpose |
 |---|---|
 | `app/` | the running app. `app.py` owns what the parts share (settings, recorder, jobs, the bar), the hotkeys and quitting, and puts five parts together, handing each only what it uses (no part holds the app itself): `recording_controller.py` (record, pause, mute, screenshots, notes, documents), `processing_controller.py` (summarize / transcribe jobs: queue, pause, resume, cancel), `permission_controller.py` (macOS permission prompts), `speaker_controller.py` (the Speakers rows of a finished meeting: samples, renaming) and `bar_presenter.py` (what the bar shows and what its buttons do); `settings_window.py` is the Settings window (page in `web/settings/`) |
-| `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs` (the list; `preview.py` is its Quick Look window, shaped by `shape.py`); `morph.py` animates opening, hiding, showing, the glide after a drag and leaving on quit (the poses and timing, without AppKit, are `motion.py`); `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
+| `bar/`, `web/overlay/`, `web/popup/` | the floating bar (`bar.py`: placement, dragging, the pointer) and one class per popup beside it (all based on `popup.py`): `tips`, `toast`, `menu`, `stop_menu`, `status` (processing tabs), `notes`, `docs` (the list; `preview.py` opens Quick Look's panel for a row); `morph.py` animates opening, hiding, showing, the glide after a drag and leaving on quit (the poses and timing, without AppKit, are `motion.py`); `host.py` is what the bar needs from the app; `surfaces.py` holds the window and web-view classes |
 | `meetings/` | `meeting.py` (`Meeting`: the one place that knows what a meeting folder holds and what each file is called), `speakers.py` (the other speakers' names: written into `transcript.md`, samples to listen to), `waveform.py` (the shape of a sample's sound), `speaker_store.py` (`speakers.json` and the conversion of the older files), then what is in it: `notes.py` (`notes.txt`; panel in `web/notes.html`), `documents.py` (the background reader; the rest of the app reaches the other two through it), `document_store.py` (the manifest, adding and deleting), `document_readers.py` (the text of each kind of file), `ocr.py` (text in pictures, through the platform), `audio.py` (the recorded tracks and shrinking them after transcribing) |
 | `recording/` | `recorder.py` (the recording session: folder, clock, pause, mute, `meta.json`, screenshots), `mic.py` (the microphone track: `mic.wav`, following the default input), `system_audio.py` (the system-audio track: the helper, its output, output device changes), `clock.py` (recording time without pauses), `wavtools.py`, `device_events.py`, `device_toast.py` and `device_watcher.py` (device changes, the toast wording, and noticing a switch when nothing is recording), `screen.py`, `screenshot.py` (choosing the area; its geometry is `selection.py`), `snap.py` (boxes to snap to), `flash.py` |
 | `transcription/` | `transcribe.py` (the whole flow), `models.py` (`ensure_model`: checks the model is complete, downloads it with progress), `analysis.py` (speech and echo detection), `engine.py` (the speech-to-text engine behind an interface: mlx-whisper today; a paused transcription continues only with the same engine and model), `decoding.py` (languages, hallucination filters, the burst loop), `checkpoint.py` (resume after pause), `segments.py` (merging, labels, markers), `diarize.py` (telling the other people apart, sherpa-onnx; `diarize_worker.py` is the process its models run in) |
