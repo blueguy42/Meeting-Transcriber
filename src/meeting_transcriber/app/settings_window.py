@@ -6,7 +6,6 @@ open port. Every request is validated in settings/api.py.
 
 import logging
 import json
-import subprocess
 import threading
 from pathlib import Path
 
@@ -24,10 +23,26 @@ from Foundation import NSObject
 from PyObjCTools import AppHelper
 from WebKit import WKUserContentController, WKWebView, WKWebViewConfiguration
 
+from .. import platforms
+from ..core.errors import AppError
 from ..web import load_page
-from . import api
+from ..settings import api
 
 log = logging.getLogger(__name__)
+
+
+def open_folder(path: str) -> None:
+    """Show the meetings folder in Finder, creating it if needed. Only a real folder: `open` would *launch* an app or
+    open a document, so a file or a file package (an .app, a .bundle) the page asks for is refused."""
+    from AppKit import NSWorkspace
+
+    p = Path(path).expanduser()
+    if not p.is_absolute():
+        raise ValueError("The meetings folder must be an absolute path.")
+    if p.exists() and (not p.is_dir() or NSWorkspace.sharedWorkspace().isFilePackageAtPath_(str(p))):
+        raise ValueError("The meetings folder must be a folder, not a file or an app.")
+    p.mkdir(parents=True, exist_ok=True)
+    platforms.current().desktop.open(p)
 
 STYLE = 1 | 2 | 4 | 8  # titled, closable, miniaturizable, resizable
 
@@ -107,6 +122,7 @@ class SettingsWindow:
             msg = json.loads(raw)
             op, args, rid = msg["op"], msg.get("args") or {}, msg["id"]
         except Exception:
+            log.warning("Ignored a malformed message from the Settings page", exc_info=True)
             return  # malformed: nothing to answer
         try:
             if op in api.OPS:
@@ -132,6 +148,8 @@ class SettingsWindow:
             self._reply(rid, True, result)
         except (ValueError, KeyError) as e:
             self._reply(rid, False, str(e.args[0]) if e.args else "Invalid request")
+        except AppError as e:  # written for the user (a config.toml with an error, for one)
+            self._reply(rid, False, str(e))
         except Exception as e:
             log.exception("Settings request failed")
             self._reply(rid, False, f"Unexpected error: {e}")
@@ -168,9 +186,5 @@ class SettingsWindow:
         return str(panel.URL().path()) if panel.runModal() == 1 else ""
 
     def _open_folder(self, path: str):
-        p = Path(path).expanduser()
-        if not p.is_absolute():
-            raise ValueError("The meetings folder must be an absolute path.")
-        p.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["open", str(p)])
+        open_folder(path)
         return None
