@@ -242,6 +242,10 @@ The button with two pages opens a list with two tabs: **Documents** and **Screen
 them. Click a row to preview it (the same Quick Look window you get by pressing Space in Finder), or the bin to delete it (a deleted screenshot is left out of the summary).
 
 <p align="center">
+  <img src="docs/screenshots/documents-preview.png" alt="Clicking a document or a screenshot opens it in Quick Look, over the list" width="1000">
+</p>
+
+<p align="center">
   <img src="docs/screenshots/documents-list.png" alt="The Documents tab of the list: files being read, ready, and deleting one" width="1000">
 </p>
 
