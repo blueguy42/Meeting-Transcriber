@@ -94,7 +94,13 @@
         if (r.bottom < b.top + 2 || r.top > b.bottom - 2) hidden = true;
       }
       if (hidden) return;
-      rows.push({ i, x: r.x, y: r.y, w: r.width, h: r.height, tip: el.dataset.tip || "", sub: el.dataset.sub || "", tab: el.classList.contains("th") });
+      const row = { i, x: r.x, y: r.y, w: r.width, h: r.height, tip: el.dataset.tip || "", sub: el.dataset.sub || "", tab: el.classList.contains("th") };
+      const pic = el.classList.contains("dr") && el.querySelector(".pic, .ft");  // what the row's preview zooms out of
+      if (pic) {
+        const p = pic.getBoundingClientRect();
+        row.from = { id: el.dataset.id, x: p.x, y: p.y, w: p.width, h: p.height };
+      }
+      rows.push(row);
     });
     rows.sort((a, b) => a.w * a.h - b.w * b.h);  // a tab's icon buttons sit inside its row: the smaller one wins when the pointer is on both
     post({ op: "rects", rects: list, rows });

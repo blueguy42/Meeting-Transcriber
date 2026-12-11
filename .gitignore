@@ -5,6 +5,8 @@ __pycache__/
 
 # Built app and Swift build output (recreate with ./scripts/build_app.sh)
 MeetingTranscriber.app/
+build/
+dist/
 native/sck-audio/.build/
 native/launcher/.build/
 

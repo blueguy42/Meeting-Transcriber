@@ -117,7 +117,7 @@ class Bar:
             return
         self.end_slide()
         self.capturable = flag
-        self.docs.preview.close()  # the next one is made with the new setting
+        self.docs.preview.close()  # it takes the new setting when opened again
         if flag:
             for surface in self._all_surfaces():
                 surface.set_capturable(True)
