@@ -18,6 +18,7 @@ from ..meetings import documents
 from ..processing.jobs import Tracker
 from ..recording import Recorder
 from ..recording.device_watcher import DeviceWatcher
+from ..recording.mic import MIC_BACK
 from ..settings import config
 from ..settings.api import RESTART_ONLY
 from ..settings.model import Settings
@@ -28,6 +29,13 @@ from .speaker_controller import SpeakerController
 from .recording_controller import RecordingController
 
 log = logging.getLogger(__name__)
+
+
+def warning_title(message: str) -> str:
+    """The heading for something the recorder says while recording."""
+    if message == MIC_BACK:
+        return "Microphone reconnected"
+    return "System audio problem" if "system audio" in message.lower() else "Microphone problem"
 
 
 class App:
@@ -50,7 +58,7 @@ class App:
         self.bar = None  # the floating control bar, created once the app is running
         self._quitting = False  # on the way out: the bar is leaving the screen
         self._settings = None  # the Settings window, created on first use
-        self.rec = Recorder(self.cfg, on_warning=lambda m: notify("Meeting Transcriber", "Warning", m))
+        self.rec = Recorder(self.cfg, on_warning=lambda m: notify(warning_title(m), m))
         # Workers report changes many times a second (adding 30 documents asks for about 90 redraws in 40 ms): the bar is
         # redrawn at most 10 times a second for them, always after the last change. (Your own actions redraw it at once.)
         self._bar_refresh = Throttle(self.refresh_bar, lambda delay, fn: AppHelper.callLater(delay, fn), interval=0.1)
@@ -79,7 +87,7 @@ class App:
             self._hotkeys = Hotkeys()
         except OSError as e:
             self._hotkeys = None
-            notify("Meeting Transcriber", "Global hotkeys are off", str(e)[:150])
+            notify("Keyboard shortcuts are off", str(e)[:150])
 
         self.rec.mic_muted = bool(self.cfg.start_muted_mic)  # the "when the app opens" setting
         self.rec.sys_muted = bool(self.cfg.start_muted_system)
@@ -96,9 +104,8 @@ class App:
             self._config_error, self._config_read = None, True
         except Exception as e:
             if str(e) != self._config_error:
-                which = "previous" if self._config_read else "default"
-                log.warning("%s Using the %s settings until it is fixed.", e, which)
-                notify("Meeting Transcriber", f"config.toml has an error - using the {which} settings", str(e)[:150])
+                log.warning("%s Using the %s settings until it is fixed.", e, "previous" if self._config_read else "default")
+                notify("Settings file has an error", f"Reverted to {'your previous' if self._config_read else 'the default'} settings.")
             self._config_error = str(e)
         return self.cfg
 
@@ -131,7 +138,7 @@ class App:
         try:
             config.set_values({"word_groups": groups})
         except Exception as e:
-            notify("Meeting Transcriber", "Could not save setting", str(e)[:150])
+            notify("Could not save setting", str(e)[:150])
             return
         self._on_settings_changed()
 
@@ -143,7 +150,7 @@ class App:
         try:
             config.set_value("default_prompt", name)  # remembered for the next launch
         except Exception as e:
-            notify("Meeting Transcriber", "Could not save setting", str(e)[:150])
+            notify("Could not save setting", str(e)[:150])
             return
         self._on_settings_changed()
 
@@ -188,7 +195,7 @@ class App:
             }
         )
         if problems:
-            notify("Meeting Transcriber", "Hotkey problem", "; ".join(problems)[:200])
+            notify("A keyboard shortcut isn't working", "; ".join(problems)[:200])
 
     def confirm_quit(self):
         """The quit button sits right on the bar, so ask before it throws away work in progress."""

@@ -36,14 +36,15 @@ class RecordingController:
         self.notes_meeting: Meeting | None = None  # ...and the meeting it is saved in (kept after stopping, for the last keystrokes)
 
     def toggle(self):
+        starting = not self.rec.recording
         try:
             if not self.rec.recording:
                 if permissions.mic_status() in ("denied", "undetermined"):
-                    notify("Meeting Transcriber", "Microphone permission needed", "Recording was not started.")
+                    notify("Recording not started", "Allow the microphone for Meeting Transcriber.")
                     self._fix_permissions()
                     return
                 if not permissions.screen_granted():
-                    notify("Meeting Transcriber", "Other participants won't be recorded",
+                    notify("Other participants won't be recorded",
                            "Allow Screen & System Audio Recording in System Settings, then reopen the app.")
                 self.rec.cfg = self._reload()  # pick up edits to config.toml
                 self.rec.start()
@@ -62,7 +63,7 @@ class RecordingController:
                     self._bar().close_docs()
                 self._process(self.rec.stop())
         except Exception as e:
-            notify("Meeting Transcriber", "Error", str(e))
+            notify(f"Couldn't {'start' if starting else 'stop'} recording", str(e))
             log.exception("Record toggle failed")
         self._refresh()
 
@@ -81,7 +82,7 @@ class RecordingController:
                 log.info("Recording paused")
                 self._status("Paused")
             else:
-                notify("Meeting Transcriber", "Can't pause", "The system audio helper isn't responding.")
+                notify("Couldn't pause", "Still recording: the system audio helper isn't responding.")
         self._refresh()
 
     def cancel_recording(self):
@@ -112,7 +113,8 @@ class RecordingController:
             return
         muted = not (self.rec.mic_muted if track == "mic" else self.rec.sys_muted)
         if not self.rec.set_muted(track, muted):
-            notify("Meeting Transcriber", f"Can't mute {label}", "The system audio helper isn't responding.")
+            state = "It's still being recorded" if muted else "It's still muted"
+            notify(f"Couldn't {'mute' if muted else 'unmute'} {label}", f"{state}: the system audio helper isn't responding.")
             return
         if self.rec.recording:
             self._status(f"{label.capitalize()} muted - not being recorded" if muted else "Recording…")
@@ -141,7 +143,7 @@ class RecordingController:
             if frozen is None:
                 raise RuntimeError("could not capture the screen")
         except Exception as e:
-            notify("Meeting Transcriber", "Screenshot failed", str(e))
+            notify("Screenshot failed", str(e))
             return
         secs = self.rec.elapsed()  # the moment the screen froze, in recording time: what the transcript marker says
         if self._bar() is not None:
@@ -165,7 +167,7 @@ class RecordingController:
                 on_main(flash_screen)
                 self._status(f"Screenshots: {self.rec.shot_count}")
             except Exception as e:
-                notify("Meeting Transcriber", "Screenshot failed", str(e))
+                notify("Screenshot failed", str(e))
             self._refresh()
             if from_list:
                 self._show_list("shots", path.name if path else None)
@@ -198,7 +200,7 @@ class RecordingController:
                 log.exception("Could not save the OCR setting")
         new, skipped = documents.add(meeting, [Path(p) for p in paths], int(self.rec.elapsed()), ocr_on)
         if skipped:
-            notify("Meeting Transcriber", "Some documents were not added", "; ".join(skipped)[:220])
+            notify(f"{len(skipped)} document{'s' if len(skipped) > 1 else ''} not added", "; ".join(skipped)[:220], meeting.folder)
         if new:
             self.docs.submit(meeting, new)
         self._refresh()

@@ -120,9 +120,9 @@ class Recorder:
 
     def _unconfirmed(self, command: helper.Command) -> None:
         if command is helper.Command.MUTE:
-            self.warn("system audio mute not confirmed by the helper - what is played may still be recorded")
+            self.warn("The system audio mute may not have worked: what is played may still be recorded.")
         else:
-            self.warn("system audio unmute not confirmed by the helper - the system audio may stay silent")
+            self.warn("Unmuting the system audio may not have worked: it may stay silent.")
 
     def _device_changed(self, track: str, name: str | None) -> None:
         if name and self.on_device_change is not None:
@@ -324,7 +324,8 @@ class Recorder:
                 try:
                     cut_wav(meeting.recordings_dir / "system.wav", self.sys_first, self.clock.pauses)
                 except Exception as e:
-                    self.warn(f"could not remove the paused parts of the system audio: {e}")
+                    log.warning("Could not remove the paused parts of the system audio: %s", e)
+                    self.warn("The paused parts couldn't be removed from the system audio.")
             self._save_meta(end, complete=True)
         finally:
             self.meeting = None

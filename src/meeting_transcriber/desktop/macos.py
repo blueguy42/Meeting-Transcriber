@@ -18,24 +18,27 @@ def on_main(fn, *args):
 
 # Notifications are shown by the launcher (native/launcher), the process macOS knows as Meeting Transcriber: this Python
 # runs as Python.app, so a notification of its own would be shown, and asked for, as "Python". The launcher reads this
-# process's stdout; each notification is one JSON line there ({"notification": {"title", "subtitle", "body"}}), and anything
+# process's stdout; each notification is one JSON line there ({"notification": {"title", "body", "folder"}}), and anything
 # else written to stdout goes on to the log as before.
 LAUNCHER_ENV = "MT_NOTIFICATIONS"  # set to "launcher" by the launcher
 FIELD_MAX = 600  # characters per field: a line stays far below PIPE_BUF (4096 bytes), so each one is written in one piece
 
 
-def notification_line(title: str, subtitle: str, message: str = "") -> bytes:
-    fields = {"title": title, "subtitle": subtitle, "body": message}
-    return (json.dumps({"notification": {k: str(v)[:FIELD_MAX] for k, v in fields.items()}}, ensure_ascii=True) + "\n").encode()
+def notification_line(title: str, message: str = "", folder=None) -> bytes:
+    """folder: a meeting folder that clicking the notification shows in Finder."""
+    fields = {k: str(v)[:FIELD_MAX] for k, v in {"title": title, "body": message}.items()}
+    if folder is not None and len(str(folder)) <= FIELD_MAX:  # (a path that was cut would point somewhere else)
+        fields["folder"] = str(folder)
+    return (json.dumps({"notification": fields}, ensure_ascii=True) + "\n").encode()
 
 
-def notify(title, subtitle, message=""):
+def notify(title, message="", folder=None):
     """Show a notification (through the launcher). Run from a terminal, without the launcher, it is only logged."""
-    log.info("Notification: %s", f"{title}: {subtitle} {message}".strip())
+    log.info("Notification: %s", f"{title}: {message}" if message else title)
     if os.environ.get(LAUNCHER_ENV) != "launcher":
         return
     try:
-        os.write(1, notification_line(title, subtitle, message))
+        os.write(1, notification_line(title, message, folder))
     except OSError:
         log.warning("Could not hand a notification to the launcher", exc_info=True)
 

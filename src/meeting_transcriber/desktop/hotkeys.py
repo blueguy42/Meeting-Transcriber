@@ -124,9 +124,9 @@ class Hotkeys:
                 self._refs.append(ref.value)
                 self._callbacks[hk_id] = callback
             elif status == _ERR_EXISTS:
-                problems.append(f"{spec} is already used by another app or the system")
+                problems.append(f"{fmt_hotkey(spec)} is already used by another app or the system")
             else:
-                problems.append(f"{spec} could not be registered (error {status})")
+                problems.append(f"{fmt_hotkey(spec)} could not be registered (error {status})")
         return problems
 
 

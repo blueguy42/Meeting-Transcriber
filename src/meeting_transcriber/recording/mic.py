@@ -19,6 +19,9 @@ MIC_CLOSE_TIMEOUT = 3.0  # seconds the microphone gets to shut down before it is
 MIC_STUCK = "The microphone didn't shut down. Quit Meeting Transcriber and open it again before your next recording."
 
 
+MIC_BACK = "Your voice is being recorded again."
+
+
 class MicCapture:
     """One per Recorder, used by each recording in turn (`start` ... `close`).
 
@@ -106,7 +109,7 @@ class MicCapture:
             except Exception as e:
                 # CoreAudio (-10851 "Invalid Property Value") rejects 16 kHz on some inputs, e.g. Bluetooth
                 # headsets and aggregate devices. Open it at its own rate and resample ourselves.
-                self.warn(f"microphone rejected {SR} Hz ({e}); retrying at the device rate")
+                log.info("The microphone rejected %d Hz (%s); retrying at the device rate", SR, e)
                 if self._stream is not None:
                     self._stream.close()
                 info = sd.query_devices(kind="input")
@@ -116,7 +119,9 @@ class MicCapture:
                 self._stream.start()
             return True
         except Exception as e:  # no mic permission / no device
-            self.warn(f"microphone unavailable: {e}")
+            log.warning("The microphone is unavailable: %s", e)
+            if not self._lost:  # once per outage, not on every retry
+                self.warn("The microphone isn't available, so your voice isn't being recorded.")
             self._stream = None
             return False
 
@@ -172,7 +177,7 @@ class MicCapture:
                         self.events.append({**pending, "event": "lost"})
                         return
                     if not self._lost:
-                        self.warn("microphone changed or disconnected - reopening")
+                        log.info("The microphone changed or disconnected; reopening it")
                 try:  # PortAudio only sees devices that existed when it was initialised
                     sd._terminate()
                     sd._initialize()
@@ -181,7 +186,7 @@ class MicCapture:
                 self._resync = True
                 if self.open():
                     if self._lost:
-                        self.warn("microphone is back")
+                        self.warn(MIC_BACK)
                     self._lost = False
                     try:
                         name = sd.query_devices(kind="input")["name"]

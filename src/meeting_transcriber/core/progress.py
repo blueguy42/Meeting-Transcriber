@@ -233,6 +233,15 @@ def naming_skipped(reason: str) -> NamingSkipped:
     return NamingSkipped(reason)
 
 
+@dataclass(frozen=True)
+class WordExportFailed(Note):
+    """The summary is written; only the .docx copy of it is missing."""
+
+
+def word_export_failed(reason: str) -> WordExportFailed:
+    return WordExportFailed(f"Word export failed (Markdown summary kept): {reason}", is_problem=True)
+
+
 def audio_compression(note: str) -> Note:
     """Quick, and the transcript is already saved: a pause asked for now waits for the next step."""
     return Note(f"Audio compression: {note}", interruptible=False)

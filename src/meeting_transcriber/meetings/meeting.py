@@ -11,6 +11,8 @@
 """
 
 import json
+import re
+from datetime import datetime
 from pathlib import Path
 
 from ..core import fileio
@@ -34,6 +36,20 @@ class Meeting:
     @property
     def name(self) -> str:
         return self.folder.name
+
+    @property
+    def display_name(self) -> str:
+        """The title, or the date and time while it has none ("11 Dec, 11:02"); a folder named otherwise keeps its name."""
+        m = re.match(r"^(\d{4}-\d{2}-\d{2}_\d{4})(?:-\d+)?(?: - (.+))?$", self.name)
+        if not m:
+            return self.name
+        if m.group(2):
+            return m.group(2)
+        try:
+            at = datetime.strptime(m.group(1), "%Y-%m-%d_%H%M")
+        except ValueError:
+            return self.name
+        return f"{at.day} {at:%b, %H:%M}"
 
     # ---- where things are
     @property

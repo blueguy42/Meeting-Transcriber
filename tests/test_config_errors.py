@@ -93,14 +93,14 @@ class TheAppTellsOnce(unittest.TestCase):
         (self.dir / "config.toml").write_text(BROKEN, encoding="utf-8")
         for _ in range(5):  # every recording and every job reloads the settings
             self.assertEqual(self.reload(), config.defaults())
-        self.assertEqual(self.told, ["config.toml has an error - using the default settings"])
+        self.assertEqual(self.told, ["Reverted to the default settings."])
 
     def test_a_typo_made_later_keeps_the_last_good_settings(self):
         self.assertEqual(self.reload().my_label, "Mine")
         (self.dir / "config.toml").write_text(BROKEN, encoding="utf-8")
         self.assertEqual(self.reload().my_label, "Mine")
         self.reload()
-        self.assertEqual(self.told, ["config.toml has an error - using the previous settings"])
+        self.assertEqual(self.told, ["Reverted to your previous settings."])
 
     def test_once_fixed_a_new_error_is_told_again(self):
         (self.dir / "config.toml").write_text(BROKEN, encoding="utf-8")

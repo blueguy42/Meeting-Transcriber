@@ -29,6 +29,18 @@ def meeting_seconds(meeting) -> float | None:
         return None
 
 
+def done_title(meeting, out, name_only: bool, missed: set) -> str:
+    """What the notification says is ready, and what is missing from it."""
+    if name_only:
+        return "Speakers ready to review"
+    ready = "Transcript ready" if out.name == meeting.transcript_file.name else "Summary ready"
+    if progress.WordExportFailed in missed:
+        return f"{ready}, no Word file"
+    if progress.NamingSkipped in missed:
+        return f"{ready}, speakers not named"
+    return ready
+
+
 class ProcessingController:
     """Processing meetings: queueing a recording (or an existing meeting), running one at a time, and pausing, resuming, cancelling and repeating them."""
 
@@ -71,7 +83,7 @@ class ProcessingController:
         if meeting is None:
             return
         if not (meeting.has_recording or meeting.has_transcript):
-            notify("Meeting Transcriber", "Not a meeting folder", "It needs a transcript or a recording (meta.json).")
+            notify("Not a meeting folder", "That folder has no recording or transcript.", meeting.folder)
             return
         self.run_pipeline(meeting, summarize_only=True)
 
@@ -81,7 +93,7 @@ class ProcessingController:
         if meeting is None:
             return
         if not meeting.has_recording or not has_audio(meeting):
-            notify("Meeting Transcriber", "Nothing to transcribe", "That folder has no recording (meta.json and the audio files).")
+            notify("No recording to transcribe", f"{meeting.display_name} has no audio files.", meeting.folder)
             return
         self.run_pipeline(meeting, transcribe_only=True)
 
@@ -92,12 +104,12 @@ class ProcessingController:
             return
         cfg = self._reload()
         if not meeting.has_transcript:
-            notify("Meeting Transcriber", "No transcript yet", "Transcribe the meeting first (More → Process a meeting → Transcribe…).")
+            notify("No transcript yet", f"Transcribe {meeting.display_name} first.", meeting.folder)
             return
         from ..meetings import speakers
 
         if not speakers.raw_labels(meeting, cfg):
-            notify("Meeting Transcriber", "No separate speakers", "The transcript does not tell the other people apart.")
+            notify("No speakers to name", "The transcript doesn't tell people apart.", meeting.folder)
             return
         self.run_pipeline(meeting, name_only=True)
 
@@ -135,8 +147,12 @@ class ProcessingController:
         self.controls[job] = ctrl
         self.jobargs[job] = (meeting, cfg, summarize_only, transcribe_only, prompt, name_only)
 
+        missed = set()  # what was skipped on the way, for the notification at the end
+
         def say(report):
             ev = progress.event(report)
+            if isinstance(ev, (progress.NamingSkipped, progress.WordExportFailed)):
+                missed.add(type(ev))
             if ev.uncancellable and not ctrl.start_saving():  # saving the files: from here it is too late to pause or cancel...
                 ctrl.check()  # ...unless that was asked for first: then it stops here, before writing anything
             self.jobs.feed(job, ev)  # (the job's steps follow it; the app's status listener logs it)
@@ -167,7 +183,7 @@ class ProcessingController:
                 self.jobs.finish(job, new_meeting.folder, out)
                 on_main(self._open_status)
                 log.info("Job done in %ds: %s", time.time() - t0, out)
-                notify("Meeting Transcriber", "Done", out.name)
+                notify(done_title(new_meeting, out, name_only, missed), new_meeting.display_name, new_meeting.folder)
                 platforms.current().desktop.reveal(out)  # show the result in Finder
             except control.Stopped as stop:
                 if stop.reason == "cancel":
@@ -182,7 +198,7 @@ class ProcessingController:
                 self.jobs.fail(job, str(e))
                 on_main(self._open_status)
                 log.error("Job failed: %s: %s", meeting.name, e)
-                notify("Meeting Transcriber", "Processing failed", str(e)[:200])
+                notify(f"Couldn't finish “{meeting.display_name}”", str(e)[:200], meeting.folder)
             finally:
                 control.bind(None)
 

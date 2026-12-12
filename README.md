@@ -137,7 +137,7 @@ permission after the app restarts.
 Without the microphone the app can't record. Without screen recording it records only your microphone, and tells you so.
 
 The first notification also makes macOS ask whether Meeting Transcriber may show notifications. Allow it to hear when a meeting
-is done.
+is done; clicking that notification opens the meeting's folder.
 
 ### The bar
 
@@ -448,7 +448,8 @@ uses the Python it was built with).
 attributes permissions to the app rather than to Terminal or a bare Python. If that Python is missing or exits within 10 s, it
 shows a "damaged" dialog and writes the reason to the log. It also shows the app's notifications with
 `UNUserNotificationCenter`, under the app's name and icon: the Python side runs as Python.app, so with
-`MT_NOTIFICATIONS=launcher` it writes each notification as a JSON line on stdout, and everything else on stdout goes to the log.
+`MT_NOTIFICATIONS=launcher` it writes each notification as a JSON line on stdout, and everything else on stdout goes to the log. Clicking a notification about a meeting
+shows its folder in Finder.
 
 **Helper lookup.** The app always runs the helper in its own bundle. From a checkout, the helper built in `native/sck-audio`
 is used, or the one `MT_HELPER` names (the app ignores `MT_HELPER`). The prompts, icon and config template are package data

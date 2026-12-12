@@ -11,7 +11,7 @@ from ..summary.name_speakers import name_speakers
 from ..summary.summarize import summarize_meeting
 from ..transcription import transcribe_meeting
 from ..core.control import Stopped
-from ..core.progress import audio_compression, DOCX, NAMING, naming_skipped, Note, SUMMARIZING
+from ..core.progress import audio_compression, DOCX, NAMING, naming_skipped, SUMMARIZING, word_export_failed
 
 UNTITLED = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{4}(-\d+)?$")  # e.g. 2026-10-07_1030
 
@@ -108,7 +108,7 @@ def make_docx(meeting: Meeting, cfg: Settings, summary: Path, progress=print) ->
 
         return export_docx(meeting, summary)
     except Exception as e:
-        progress(Note(f"Word export failed (Markdown summary kept): {str(e)[:120]}", is_problem=True))
+        progress(word_export_failed(str(e)[:120]))
         return None
 
 

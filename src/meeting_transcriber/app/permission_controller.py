@@ -56,7 +56,7 @@ class PermissionController:
         if not permissions.screen_granted():
             permissions.request_screen()
             self.awaiting_restart = True
-            notify("Meeting Transcriber", "Allow Screen & System Audio Recording",
+            notify("Allow Screen & System Audio Recording",
                    "Switch it on in System Settings, then click the restart button on the bar.")
 
     def _explain_denied(self, which):
@@ -102,7 +102,7 @@ class PermissionController:
     def restart(self):
         """Quit and start again (macOS only lets a running app use Screen Recording after a restart)."""
         if self._recording():
-            notify("Meeting Transcriber", "Stop the recording first", "Then click the restart button again.")
+            notify("Stop the recording first", "Then click the restart button again.")
             return
         if self._busy():  # restarting quits, so ask first, as the quit button does
             bring_to_front()

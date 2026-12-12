@@ -9,8 +9,8 @@ import unittest
 
 SEND = """
 from meeting_transcriber.desktop import macos
-macos.notify("Meeting Transcriber", "Done", "summary.docx")
-macos.notify("Meeting Transcriber", "Screenshot failed", "é ⚠ " + "x" * 5000)
+macos.notify("Summary ready", "Budget review", "/Meetings/2026-10-07_1030 - Budget review")
+macos.notify("Screenshot failed", "é ⚠ " + "x" * 5000)
 """
 
 
@@ -28,7 +28,9 @@ class HandedToTheLauncher(unittest.TestCase):
         lines = self.run_app(launcher=True)
         self.assertEqual(len(lines), 2)
         first, second = (json.loads(l)["notification"] for l in lines)
-        self.assertEqual(first, {"title": "Meeting Transcriber", "subtitle": "Done", "body": "summary.docx"})
+        self.assertEqual(first, {"title": "Summary ready", "body": "Budget review",
+                                 "folder": "/Meetings/2026-10-07_1030 - Budget review"})
+        self.assertNotIn("folder", second)
         self.assertTrue(second["body"].startswith("é ⚠ x"))
         self.assertEqual(len(second["body"]), 600)  # long text is cut, so a line is always written in one piece
         self.assertTrue(all(l.isascii() and len(l.encode()) + 1 < 4096 for l in lines))

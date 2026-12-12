@@ -42,7 +42,7 @@ class SystemAudioTrack:
         self.events = []
         self.start_device = devices.name(devices.default_output())
         if not capture.available():
-            self.warn("sck-audio helper not found - recording mic only")
+            self.warn("The system audio helper is missing, so only your voice is being recorded.")
             return False
         self.proc = capture.start(path, muted)
         self.proc.on_unconfirmed = self._on_unconfirmed
@@ -70,7 +70,7 @@ class SystemAudioTrack:
                 if event.kind is helper.EventKind.FIRST:
                     self._on_first(event.at)
                 elif event.kind is helper.EventKind.ERROR:
-                    self.warn(f"system audio: {event.message} (check Screen Recording permission)")
+                    self.warn(f"System audio: {event.message}. Check the Screen Recording permission.")
                 elif event.kind is helper.EventKind.RESTARTED:
                     log.info("System audio capture was restarted by the helper (the file stays aligned)")
                 elif event.kind is helper.EventKind.HELLO:

@@ -7,8 +7,9 @@
 // The Python side finds the helper (Resources/sck-audio) and the tools' PATH itself.
 //
 // Notifications: the Python app runs as Python.app, so it hands them to this process (the one macOS knows as Meeting
-// Transcriber), one JSON line each on its stdout: {"notification": {"title", "subtitle", "body"}}. Everything else on
-// stdout goes to the log, as before. They are shown with UNUserNotificationCenter, under the app's own name and icon.
+// Transcriber), one JSON line each on its stdout: {"notification": {"title", "body", "folder"?}}. Everything else on
+// stdout goes to the log, as before. They are shown with UNUserNotificationCenter, under the app's own name and icon;
+// clicking one that has a folder (a meeting's) shows that folder in Finder.
 
 import AppKit
 import Foundation
@@ -76,7 +77,7 @@ if let log {
 }
 
 struct Note: Decodable {
-    struct Fields: Decodable { let title: String; let subtitle: String; let body: String }
+    struct Fields: Decodable { let title: String; let body: String; let folder: String? }
     let notification: Fields
 }
 
@@ -86,6 +87,28 @@ final class Presenter: NSObject, UNUserNotificationCenterDelegate {
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         done([.banner, .list])
     }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           let folder = response.notification.request.content.userInfo["folder"] as? String {
+            DispatchQueue.main.async { showFolder(folder) }
+        }
+        done()
+    }
+}
+
+/// Opens a meeting folder in Finder (Finder brings its window forward if it is already open). A folder that was renamed
+/// since, when its summary gave it a title, is found by the date and time it starts with.
+func showFolder(_ path: String) {
+    let files = FileManager.default
+    var folder = URL(fileURLWithPath: path, isDirectory: true)
+    if !files.fileExists(atPath: folder.path) {
+        let parent = folder.deletingLastPathComponent()
+        let renamed = (try? files.contentsOfDirectory(atPath: parent.path))?.first { $0.hasPrefix(folder.lastPathComponent + " - ") }
+        folder = renamed.map { parent.appendingPathComponent($0, isDirectory: true) } ?? parent
+    }
+    NSWorkspace.shared.open(folder)
 }
 let presenter = Presenter()
 
@@ -98,8 +121,8 @@ var waiting: [Note.Fields] = []
 @Sendable func post(_ n: Note.Fields) {  // (touches no shared state)
     let content = UNMutableNotificationContent()
     content.title = n.title
-    content.subtitle = n.subtitle
     content.body = n.body
+    if let folder = n.folder { content.userInfo = ["folder": folder] }
     UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { error in
         if let error { note("Could not show a notification: \(error.localizedDescription)") }
     }
@@ -114,7 +137,6 @@ func show(_ n: Note.Fields) {
         permission = .asking
         waiting.append(n)
         let center = UNUserNotificationCenter.current()
-        center.delegate = presenter
         center.requestAuthorization(options: [.alert]) { granted, error in
             DispatchQueue.main.async {
                 permission = granted ? .granted : .refused
@@ -189,4 +211,19 @@ p.terminationHandler = { proc in
 do { try p.run() } catch {
     broken("Meeting Transcriber could not start.", "Its Python could not be run: \(error.localizedDescription)")
 }
-RunLoop.main.run()
+
+/// A click on a notification reaches the app through its application object; being asked to quit stops the Python app,
+/// whose exit ends this process (see the termination handler).
+final class Delegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if !p.isRunning { return .terminateNow }
+        p.terminate()
+        return .terminateLater
+    }
+}
+let application = NSApplication.shared
+let delegate = Delegate()
+application.delegate = delegate
+application.setActivationPolicy(.accessory)
+UNUserNotificationCenter.current().delegate = presenter  // set before launch ends, or a click that started the app is lost
+application.run()
