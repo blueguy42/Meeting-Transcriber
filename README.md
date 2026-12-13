@@ -45,6 +45,8 @@ a report. The summary uses them too.
     [Configuration reference](#configuration-reference) · [Command line and MCP](#command-line-no-app) ·
     [Project layout](#project-layout) · [Platform support](#platform-support)
 
+[License](#license)
+
 ---
 
 ## How it works
@@ -793,3 +795,12 @@ server. Contributions toward Windows support are welcome.
 
 Summaries come only from the **Claude Code CLI**, using your own Claude subscription. There is no API key and no other AI
 provider. Transcription does not use Claude and works without it.
+
+## License
+
+Meeting Transcriber is free for noncommercial use under the
+[PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use, change and share it for any noncommercial purpose, as long
+as copies keep the license (or its link) and the `Required Notice` line.
+
+That license covers the code in this repository. The speech and speaker models, the libraries the app installs and
+[pandoc](https://pandoc.org) keep their own licenses.
