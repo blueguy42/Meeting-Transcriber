@@ -87,7 +87,7 @@ A few words this guide uses:
 | ✅ | **Apple's command line tools** | the installer uses them to build a small part of the app | open **Terminal** (press ⌘ Space, type "Terminal", press Return), run `xcode-select --install` and click *Install* |
 | ✅ | **Python 3.11 or newer** | the app is written in Python, and the one that comes with macOS is too old | download it from [python.org](https://www.python.org/downloads/macos/), or `brew install python` with [Homebrew](https://brew.sh) |
 | ➕ | **Claude Code**, signed in to your Claude account | writes the summaries. Without it the app still records and transcribes. If you have the Claude desktop app, its copy is found automatically | Anthropic's Claude Code page; sign in once |
-| 💾 | **About 5 GB of free space** | the app (about 1.5 GB), the speech model (about 3 GB, downloaded the first time you transcribe) and your recordings (about 30 MB per hour) | |
+| 💾 | **About 5 GB of free space** | the app (about 850 MB), the speech model (about 3 GB, downloaded the first time you transcribe) and your recordings (about 30 MB per hour) | |
 
 ✅ required · ➕ optional (only for summaries)
 

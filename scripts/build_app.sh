@@ -61,6 +61,12 @@ if ! "$NEW/Contents/Resources/venv/bin/python" -m pip install -q --upgrade pip \
    || ! "$NEW/Contents/Resources/venv/bin/python" -m pip install -q . -c constraints-macos.txt; then
   fail "Installing the app's Python packages failed." "Check your internet connection and run this script again."
 fi
+# mlx-whisper lists torch as a dependency, but only its unused PyTorch port of the model (torch_whisper.py) imports it; the app
+# runs the MLX model. Dropping torch and what only it needs saves about 800 MB. The checks after it fail the build if one was needed.
+"$NEW/Contents/Resources/venv/bin/python" -m pip uninstall -y -q torch sympy mpmath networkx
+if ! "$NEW/Contents/Resources/venv/bin/python" -c 'import mlx_whisper, mlx_whisper.transcribe, meeting_transcriber.transcription.engine'; then
+  fail "The trimmed Python environment can't load the speech model code." "Please report this."
+fi
 # Compiled now, so the running app never writes into its signed bundle (the launcher also tells Python not to).
 "$NEW/Contents/Resources/venv/bin/python" -m compileall -q "$NEW/Contents/Resources/venv/lib" >/dev/null || true
 [ "$had_build" = 1 ] || rm -rf build  # what building the package left in this folder (only if it made it)
