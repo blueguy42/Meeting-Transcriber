@@ -17,7 +17,7 @@ SUMMARY = "# Budget review\n\n- Budi will move the launch to March\n- Salaries a
 
 class Failure(unittest.TestCase):
     def test_stderr_is_the_reason(self):
-        self.assertEqual(claude_errors.failure(1, SUMMARY, "API Error: 529 overloaded\n"), "API Error: 529 overloaded")
+        self.assertEqual(claude_errors.failure(1, SUMMARY, "Error: Settings file not found: /x.json\n"), "Error: Settings file not found: /x.json")
 
     def test_an_answer_on_stdout_is_never_used(self):
         for out in (SUMMARY, "Budi will move the launch to March.\nSalaries are confidential.", "x" * 400):
@@ -25,13 +25,37 @@ class Failure(unittest.TestCase):
             self.assertEqual(msg, "Claude Code stopped (exit code 1) without saying why.")
 
     def test_a_short_one_line_error_on_stdout_is_kept(self):
-        self.assertEqual(claude_errors.failure(1, "Overloaded, try again\n", ""), "Overloaded, try again")
+        self.assertEqual(claude_errors.failure(1, "Something odd happened\n", ""), "Something odd happened")
 
     def test_an_expired_sign_in_says_to_sign_in_again(self):
         expired = ("Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in "
                    "again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs\n")
         for out, err in ((expired, ""), ("", expired), ("Invalid API key · Please run /login\n", "")):
             self.assertEqual(claude_errors.failure(1, out, err), claude_errors.SIGN_IN)
+
+    def test_the_failures_that_have_a_fix_say_what_to_do(self):
+        cases = {
+            "API Error: Repeated 529 Overloaded errors. The API is at capacity": "Claude is busy",
+            "API Error: Request rejected (429) · this may be a temporary capacity issue": "Claude is busy",
+            "You've hit your session limit · resets 3:45pm": "usage limit has been reached",
+            "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)": "could not reach Anthropic",
+            "Request timed out": "could not reach Anthropic",
+            "Prompt is too long": "too long",
+            "Your ANTHROPIC_API_KEY belongs to a disabled organization · Unset the environment variable": "organization does not allow",
+        }
+        for text, expected in cases.items():
+            for out, err in ((text, ""), ("", text)):
+                self.assertIn(expected, claude_errors.failure(1, out, err), text)
+
+    def test_a_bad_model_is_the_stdout_line_not_the_stderr_debug_tag(self):
+        out = "There's an issue with the selected model (nope). It may not exist or you may not have access to it.\n"
+        err = "Warning: unrecognized model, assuming a 1m context window\n[claude-code:unrecognized_model] {\"model\":\"nope\"}\n"
+        self.assertIn("Pick another one in Settings", claude_errors.failure(1, out, err))
+
+    def test_debug_tags_and_warnings_are_skipped_and_the_reason_line_is_preferred(self):
+        err = "Warning: something minor\nError: the real reason\nNode.js v22.1.0\n[claude-code:x] {}\n"
+        self.assertEqual(claude_errors.failure(1, "", err), "Error: the real reason")
+        self.assertEqual(claude_errors.failure(1, "Something went wrong\n", "Warning: minor\n"), "Something went wrong")
 
     def test_an_empty_answer_is_said_so(self):
         self.assertEqual(claude_errors.failure(0, "  \n", ""), "Claude Code gave an empty answer.")
