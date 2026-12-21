@@ -67,7 +67,7 @@ def name_the_speakers(meeting: Meeting, cfg: Settings, progress=print) -> None:
     except Stopped:
         raise
     except Exception as e:
-        progress(naming_skipped(str(e)[:120]))
+        progress(naming_skipped(str(e)[:160]))
 
 
 def transcribe_existing(meeting: Meeting, cfg: Settings, prompt_name: str | None = None, progress=print) -> tuple[Meeting, Path]:

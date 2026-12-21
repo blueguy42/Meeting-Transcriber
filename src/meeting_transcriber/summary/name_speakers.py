@@ -179,8 +179,11 @@ def name_speakers(meeting: Meeting, cfg: Settings) -> dict[str, dict]:
     r = _run_claude(cmd, stdin, meeting.folder, env, timeout=600)
     if r.returncode != 0 or not r.stdout.strip():
         error = claude_errors.failure(r.returncode, r.stdout, r.stderr)
-        speakers.note_failure(meeting, cfg, r.returncode, error)
-        raise RuntimeError(f"claude failed ({r.returncode}): {error[:120]}")
+        try:
+            speakers.note_failure(meeting, cfg, r.returncode, error)
+        except OSError:
+            log.warning("Could not record the failed naming in speakers.json", exc_info=True)  # (the reason below matters more)
+        raise RuntimeError(error)
     named, proposals = judge(r.stdout, meeting, cfg)
     mentioned, unfound = people(r.stdout, meeting, cfg)
     same = [[speakers.who(meeting, cfg, x).get("voice", x) for x in g] for g in _same(_data(r.stdout) or {})]

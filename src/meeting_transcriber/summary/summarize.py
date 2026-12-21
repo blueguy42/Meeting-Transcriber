@@ -220,8 +220,11 @@ def summarize_meeting(meeting: Meeting, cfg: Settings, prompt_name: str | None =
     env = platforms.tool_env()
     r = _run_claude(cmd, stdin, meeting.folder, env)
     if r.returncode != 0 or not r.stdout.strip():
-        raise RuntimeError(f"claude failed ({r.returncode}): {claude_errors.failure(r.returncode, r.stdout, r.stderr)}")
+        raise RuntimeError(claude_errors.failure(r.returncode, r.stdout, r.stderr))
     text = re.sub(r"\A\s*```(?:markdown|md)?\s*\n(.*)\n```\s*\Z", r"\1", r.stdout, flags=re.S)
     out = meeting.summary_file(prompt_name)
-    fileio.write_text(out, text)  # (a summary cut short by a crash would look finished)
+    try:
+        fileio.write_text(out, text)  # (a summary cut short by a crash would look finished)
+    except OSError as e:
+        raise RuntimeError(f"The summary was made but could not be saved ({e.strerror or e}). Free some space or check the folder's permissions, then summarize again.") from e
     return out

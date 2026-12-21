@@ -99,6 +99,31 @@ class InTheApp(unittest.TestCase):
         self.assertNotIn("Budi", str(e.exception))
         self.assertIn("exit code 1", str(e.exception))
 
+    def test_an_empty_answer_has_no_exit_code_in_front_of_it(self):
+        from meeting_transcriber.summary import summarize
+
+        with mock.patch.object(summarize, "_run_claude", self.failing("", code=0)):
+            with self.assertRaises(RuntimeError) as e:
+                summarize.summarize_meeting(self.meeting, self.cfg, "default")
+        self.assertEqual(str(e.exception), "Claude Code gave an empty answer.")
+
+    def test_a_summary_that_cannot_be_saved_says_so(self):
+        from meeting_transcriber.summary import summarize
+
+        with mock.patch.object(summarize, "_run_claude", self.failing("# Summary\n", code=0)), \
+                mock.patch.object(summarize.fileio, "write_text", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaisesRegex(RuntimeError, r"could not be saved \(No space left on device\)"):
+                summarize.summarize_meeting(self.meeting, self.cfg, "default")
+
+    def test_a_naming_failure_is_still_told_when_it_cannot_be_recorded(self):
+        from meeting_transcriber.meetings import speakers
+        from meeting_transcriber.summary import name_speakers
+
+        with mock.patch.object(name_speakers, "_run_claude", self.failing("", "error: unknown option '--tools'")), \
+                mock.patch.object(speakers, "note_failure", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(RuntimeError, "Claude Code is too old for this app"):
+                name_speakers.name_speakers(self.meeting, self.cfg)
+
     def test_a_failed_naming_keeps_names_out_of_the_error_and_out_of_speakers_json(self):
         from meeting_transcriber.summary import name_speakers
 

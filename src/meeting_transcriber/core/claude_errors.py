@@ -17,7 +17,7 @@ SIGN_IN = "Claude Code needs you to sign in again. Run `claude auth login` in a 
 # What Claude Code says for the failures that have a fix, in the order they are tried (the first that matches wins).
 KNOWN = (
     (re.compile(r"disabled (?:this )?organi[sz]ation|organi[sz]ation (?:has )?disabled|organi[sz]ation (?:does not|doesn't) allow|managed settings don't allow", re.I),
-     "Your organization does not allow this Claude Code sign-in or API key. If ANTHROPIC_API_KEY is set, remove it and sign in with `claude auth login`."),
+     "Your organization does not allow this sign-in or API key. Remove ANTHROPIC_API_KEY if it is set, then run `claude auth login`."),
     (re.compile(r"failed to authenticate|invalid api key|please run /login|claude auth login|not logged in|login expired|session has expired", re.I), SIGN_IN),
     (re.compile(r"issue with the selected model|not a recognized model|model\b.{0,80}\bnot found|unrecognized_model", re.I),
      "The Claude model chosen in Settings is not available to your account. Pick another one in Settings → Summaries."),
