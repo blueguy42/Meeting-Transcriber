@@ -110,6 +110,12 @@ class InTheApp(unittest.TestCase):
         written = "".join(p.read_text(encoding="utf-8") for p in self.meeting.folder.rglob("*.json"))
         self.assertNotIn("Budi Santoso", written)
 
+    def test_a_run_that_takes_too_long_is_stopped_and_says_so(self):
+        from meeting_transcriber.summary import summarize
+
+        with self.assertRaisesRegex(RuntimeError, r"did not finish within 1 minute, so it was stopped"):
+            summarize._run_claude(["sleep", "30"], "", self.tmp, {}, timeout=0.5)
+
     def test_the_settings_check_says_claude_code_is_too_old(self):
         from meeting_transcriber.settings import claude_models
 

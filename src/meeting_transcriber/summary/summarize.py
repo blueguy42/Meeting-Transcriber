@@ -180,13 +180,16 @@ def _run_claude(cmd, stdin, cwd, env, timeout: float = 1800):
                 control.check()
                 if time.monotonic() > deadline:
                     raise subprocess.TimeoutExpired(cmd, timeout)
-            except BaseException:
+            except BaseException as stopped:
                 platforms.current().processes.terminate_tree(proc)  # claude and anything it started
                 try:
                     proc.communicate(timeout=5)
                 except Exception:
                     log.debug("Claude did not exit after it was stopped; killing it", exc_info=True)
                     proc.kill()
+                if isinstance(stopped, subprocess.TimeoutExpired):
+                    minutes = max(1, round(timeout / 60))
+                    raise RuntimeError(f"Claude Code did not finish within {minutes} minute{'' if minutes == 1 else 's'}, so it was stopped. Try again.") from stopped
                 raise
 
 
