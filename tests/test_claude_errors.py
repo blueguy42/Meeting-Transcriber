@@ -20,12 +20,18 @@ class Failure(unittest.TestCase):
         self.assertEqual(claude_errors.failure(1, SUMMARY, "API Error: 529 overloaded\n"), "API Error: 529 overloaded")
 
     def test_an_answer_on_stdout_is_never_used(self):
-        for out in (SUMMARY, "Budi will move the launch to March.\nSalaries are confidential.", "x" * 300):
+        for out in (SUMMARY, "Budi will move the launch to March.\nSalaries are confidential.", "x" * 400):
             msg = claude_errors.failure(1, out, "")
             self.assertEqual(msg, "Claude Code stopped (exit code 1) without saying why.")
 
     def test_a_short_one_line_error_on_stdout_is_kept(self):
-        self.assertEqual(claude_errors.failure(1, "Invalid API key · Please run /login\n", ""), "Invalid API key · Please run /login")
+        self.assertEqual(claude_errors.failure(1, "Overloaded, try again\n", ""), "Overloaded, try again")
+
+    def test_an_expired_sign_in_says_to_sign_in_again(self):
+        expired = ("Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in "
+                   "again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN for unattended jobs\n")
+        for out, err in ((expired, ""), ("", expired), ("Invalid API key · Please run /login\n", "")):
+            self.assertEqual(claude_errors.failure(1, out, err), claude_errors.SIGN_IN)
 
     def test_an_empty_answer_is_said_so(self):
         self.assertEqual(claude_errors.failure(0, "  \n", ""), "Claude Code gave an empty answer.")

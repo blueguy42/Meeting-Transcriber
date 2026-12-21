@@ -11,7 +11,10 @@ import re
 NEEDED_OPTIONS = ("--tools", "--strict-mcp-config", "--setting-sources", "--allowedTools", "--no-session-persistence",
                   "--input-format", "--output-format")
 _UNKNOWN = re.compile(r"unknown option '?(--[\w-]+)'?", re.I)
-MAX_LINE = 200
+MAX_LINE = 300
+# Claude Code's sign-in complaints ("Failed to authenticate: this login reached its time limit...", "Invalid API key · Please run /login").
+_SIGN_IN = re.compile(r"failed to authenticate|invalid api key|please run /login|claude auth login|not logged in", re.I)
+SIGN_IN = "Claude Code needs you to sign in again. Run `claude auth login` in a terminal, then try again."
 TOO_OLD = "Claude Code is too old for this app (it does not know {option}). Update Claude Code, then try again."
 
 
@@ -24,6 +27,8 @@ def failure(returncode: int, stdout: str | None, stderr: str | None) -> str:
     m = _UNKNOWN.search(err)
     if m and m.group(1) in NEEDED_OPTIONS:
         return TOO_OLD.format(option=m.group(1))
+    if _SIGN_IN.search(err):
+        return SIGN_IN
     if err:
         return err.splitlines()[-1][:MAX_LINE] if len(err) > MAX_LINE else err
     if returncode == 0:
