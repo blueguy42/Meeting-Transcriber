@@ -168,7 +168,11 @@ def _run_claude(cmd, stdin, cwd, env, timeout: float = 1800):
 
     from ..core import control
 
-    proc = platforms.run_isolated(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", cwd=cwd, env=env)
+    try:
+        proc = platforms.run_isolated(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", cwd=cwd, env=env)
+    except OSError as e:
+        what = "the meeting folder is missing" if not Path(cwd).is_dir() else f"{e.strerror or e}: {cmd[0]}"
+        raise RuntimeError(f"Claude Code could not be started ({what}).") from e
     deadline, first = time.monotonic() + timeout, True
     while True:
         try:

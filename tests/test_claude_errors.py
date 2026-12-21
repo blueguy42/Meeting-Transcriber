@@ -116,6 +116,27 @@ class InTheApp(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, r"did not finish within 1 minute, so it was stopped"):
             summarize._run_claude(["sleep", "30"], "", self.tmp, {}, timeout=0.5)
 
+    def test_a_claude_path_that_is_gone_is_not_found_and_a_home_path_is_expanded(self):
+        gone = Settings(meetings_dir=self.tmp, claude_path=str(self.tmp / "nowhere" / "claude"))
+        self.assertIsNone(config.find_claude(gone))
+        with mock.patch.dict("os.environ", {"HOME": str(self.tmp)}):
+            self.assertEqual(config.find_claude(Settings(meetings_dir=self.tmp, claude_path="~/claude")), str(self.tmp / "claude"))
+
+    def test_a_summary_without_claude_points_to_settings(self):
+        from meeting_transcriber.summary import summarize
+
+        gone = Settings(meetings_dir=self.tmp, claude_path=str(self.tmp / "nowhere" / "claude"))
+        with self.assertRaisesRegex(RuntimeError, "set its location in Settings"):
+            summarize.summarize_meeting(self.meeting, gone, "default")
+
+    def test_a_claude_that_cannot_be_started_or_a_missing_folder_is_said_plainly(self):
+        from meeting_transcriber.summary import summarize
+
+        with self.assertRaisesRegex(RuntimeError, r"could not be started \(.*nope"):
+            summarize._run_claude([str(self.tmp / "nope")], "", self.tmp, {})
+        with self.assertRaisesRegex(RuntimeError, r"the meeting folder is missing"):
+            summarize._run_claude([str(self.tmp / "claude")], "", self.tmp / "gone", {})
+
     def test_the_settings_check_says_claude_code_is_too_old(self):
         from meeting_transcriber.settings import claude_models
 

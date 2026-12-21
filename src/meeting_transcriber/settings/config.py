@@ -170,7 +170,10 @@ def list_prompts() -> list[str]:
 
 def find_claude(cfg: Settings) -> str | None:
     if cfg.claude_path:
-        return cfg.claude_path
+        # The path chosen in Settings (as validated there: `~` allowed); gone since, it is not found, so the user is told to choose again
+        # rather than the app failing on a file that is not there.
+        own = Path(cfg.claude_path).expanduser()
+        return str(own) if own.is_file() and os.access(own, os.X_OK) else None
     extra = os.pathsep.join(
         [str(Path.home() / ".local/bin"), str(Path.home() / ".claude/local"), "/opt/homebrew/bin", "/usr/local/bin"]
     )
