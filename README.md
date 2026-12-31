@@ -19,7 +19,7 @@ a report. The summary uses them too.
 |---|---|
 | **Works on** | Macs with Apple silicon (M1 or newer), macOS 13 or later. Not on Windows or Intel Macs yet |
 | **Your audio** | Turned into text on your own Mac. It is never uploaded |
-| **Summaries** | Written by Claude, using your own Claude account. No API key or extra subscription |
+| **Summaries** | Written by Claude or Codex, whichever you choose, using your own account. No API key or extra subscription |
 | **Price** | Free |
 
 > [!NOTE]
@@ -69,6 +69,9 @@ flowchart LR
    summary.
 4. **Done.** Everything lands in one folder per meeting, named after the meeting's title.
 
+Claude is used unless you choose **Codex** under Settings → Summaries → AI. Both do the same work, so where this guide says
+Claude, the same holds for Codex.
+
 A few words this guide uses:
 - **Transcript**: the conversation written out, line by line, with times and speakers.
 - **Summary style**: the instructions that tell Claude what kind of summary to write. Two are built in and you can add your own.
@@ -86,7 +89,7 @@ A few words this guide uses:
 | ✅ | **A Mac with Apple silicon** (M1 or newer) and **macOS 13** or later | the speech model only runs on these chips | Apple menu → *About This Mac* shows your chip and macOS version |
 | ✅ | **Apple's command line tools** | the installer uses them to build a small part of the app | open **Terminal** (press ⌘ Space, type "Terminal", press Return), run `xcode-select --install` and click *Install* |
 | ✅ | **Python 3.11 or newer** | the app is written in Python, and the one that comes with macOS is too old | download it from [python.org](https://www.python.org/downloads/macos/), or `brew install python` with [Homebrew](https://brew.sh) |
-| ➕ | **Claude Code**, signed in to your Claude account | writes the summaries. Without it the app still records and transcribes. If you have the Claude desktop app, its copy is found automatically | Anthropic's Claude Code page; sign in once |
+| ➕ | **Claude Code**, signed in to your Claude account, or **Codex**, signed in to your ChatGPT account | writes the summaries. Without either the app still records and transcribes. The copies in the Claude and ChatGPT desktop apps are found too | Anthropic's Claude Code page or OpenAI's Codex page; sign in once (`claude auth login` or `codex login`) |
 | 💾 | **About 5 GB of free space** | the app (about 850 MB), the speech model (about 3 GB, downloaded the first time you transcribe) and your recordings (about 30 MB per hour) | |
 
 ✅ required · ➕ optional (only for summaries)
@@ -338,7 +341,7 @@ Open **⋮ More → Settings…** (or press ⌘ ,). Changes apply right away.
 |---|---|
 | **Recording** | where meetings are saved; the audio format; starting muted; screenshot sharpness; whether the bar shows in screen shares |
 | **Transcription** | the language (automatic, Indonesian or English); quality (*Best* or the about 4× *Faster*); **names and terms** to spell correctly; telling voices apart and naming them; the labels "Me" and "Others" |
-| **Summaries** | summarize automatically or not; also save a Word file; the default style; whether Claude gets your notes and documents; which Claude model to use |
+| **Summaries** | summarize automatically or not; also save a Word file; the default style; which AI to use (Claude Code or Codex), where it is and which model; whether it gets your notes and documents |
 | **Summary styles** | edit the built-in styles or write your own |
 | **Shortcuts** | change any keyboard shortcut |
 
@@ -355,8 +358,8 @@ transcript and the summary.
 
 - **Your audio never leaves your Mac.** Turning speech into text, telling voices apart and reading text in pictures all
   happen on your Mac.
-- **What goes to Claude**, only to write the summary and the speaker names: the transcript, your screenshots, your notes and
-  the documents Claude decides to open. It goes through your own Claude account.
+- **What goes to the AI you chose** (Claude, or Codex), only to write the summary and the speaker names: the transcript, your
+  screenshots, your notes and the documents it decides to open. It goes through your own Claude or ChatGPT account.
 - **To send nothing at all**, turn off *Summarize automatically* in Settings → Summaries. Then nothing leaves your Mac until
   you ask for a summary yourself.
 - **The bar is hidden from screenshots and screen sharing** by default, so the people you present to don't see it. You can
@@ -391,7 +394,7 @@ transcript and the summary.
 | The bar doesn't appear | Look at the log: `~/Library/Logs/MeetingTranscriber.log` (in Finder: Go → Go to Folder…) |
 | The app says it is damaged or can't start | Run `./scripts/build_app.sh` again in the project folder |
 | The other people are missing from the transcript | Allow *Screen & System Audio Recording* in System Settings → Privacy & Security, then restart the app. The transcript starts with a ⚠ warning when a side was silent |
-| "Claude Code CLI not found" | Install Claude Code and sign in, or point to it under Settings → Summaries → Claude |
+| "Claude Code (or Codex) was not found" | Install it and sign in, or point to it under Settings → Summaries → AI. The app never switches to the other one by itself |
 | "Downloading model" doesn't move | The app gives up after 5 minutes without progress. Check your internet connection and try again |
 | Notes, screenshot and document buttons are grey | They only work while you are recording |
 | A document says *No text found* | It is probably scanned: add it again with *Read text in images (OCR)* ticked |
@@ -417,7 +420,7 @@ Everything below is technical detail for people who want to change the app or un
 | macOS integration | `pyobjc-framework-Quartz`, `-WebKit`, `-AVFoundation`, `-Vision`, `-ApplicationServices`; `Pillow` for screenshots |
 | Word export | `pypandoc_binary` (bundles pandoc) |
 | MCP server | `mcp` |
-| Summaries and speaker names | the Claude Code CLI (`claude -p`), not a Python package |
+| Summaries and speaker names | the Claude Code CLI (`claude -p`) or the Codex CLI (`codex exec`), not Python packages |
 
 Packages are declared in [`pyproject.toml`](pyproject.toml) (the macOS-only ones carry `sys_platform == 'darwin'` markers);
 the versions the app is built and tested with are pinned in [`constraints-macos.txt`](constraints-macos.txt).
@@ -655,6 +658,16 @@ Claude may read only `./shots/*` and, when there are documents, `./documents/ext
 (`--allowedTools "Read(./shots/*),Read(./documents/extracted/*)"`). The output is saved as `summary-<style>.md`; the Word
 export (pandoc via `pypandoc`) and the folder renaming use it.
 
+### With Codex
+`summary/codex.py` runs `codex exec` with the same prompt on stdin. Codex cannot limit its file reading to a folder, so every
+tool it has is switched off (feature flags, plus a copy of its model catalog with the per-model tools removed), its
+permission profile reads no user file, and your Codex config, rules, MCP servers, plugins and project instructions are not
+loaded (your `model` and `model_reasoning_effort` are passed on; a custom provider or proxy set only there is not). In their
+place it gets one MCP server of the app's own, `integrations/meeting_files_server.py`, with `view_screenshot` and
+`read_document` for the current meeting; naming speakers gets no tool at all. An answer is thrown away if a command, file
+change or web search shows up in the run. Errors are read only from Codex's own error events (`core/codex_errors.py`). Your
+global `~/.codex/AGENTS.md` still applies. After a Codex update, check that it still has no other tool: ask it to list them.
+
 ### Security
 Meeting content (speech, what is on screen, your notes, documents) is untrusted input to Claude:
 - Claude can read only `shots/*` and the extracted document text of the current meeting, and the prompt tells it to treat the
@@ -682,7 +695,9 @@ All keys of `config.toml` (the Settings window edits the same file in place):
 | `export_docx` | `true` | also write `summary.docx` with every summary |
 | `default_prompt` | `"default"` | prompt file name without `.md` |
 | `screenshot_scale` | `50` | percent (10–100) of the chosen area's real pixel size (the screen's, for a whole-screen shot) |
+| `ai_provider` | `"claude"` | which AI writes the summaries and names the speakers: `"claude"` or `"codex"` |
 | `claude_path`, `claude_model` | auto, Claude Code's default | |
+| `codex_path`, `codex_model` | auto, your Codex default | |
 | `start_muted_mic`, `start_muted_system` | `false` | start the app with that side muted |
 | `overlay_in_captures` | `false` | show the bar in screenshots and screen shares |
 | `hotkey_record`, `hotkey_screenshot`, `hotkey_notes`, `hotkey_documents`, `hotkey_mute_mic`, `hotkey_mute_system` | `<ctrl>+<alt>+r` / `s` / `t` / `d` / `m` / `n` | global shortcuts: modifiers `<ctrl> <alt> <shift> <cmd>` plus a letter, digit or `<f1>`…`<f20>`; must differ |
@@ -760,10 +775,10 @@ through `core` (`progress.py`: typed progress events; `control.py`: pause and ca
 | `recording/` | `recorder.py` (the recording session: folder, clock, pause, mute, `meta.json`, screenshots), `mic.py` (the microphone track: `mic.wav`, following the default input), `system_audio.py` (the system-audio track: the helper, its output, output device changes), `clock.py` (recording time without pauses), `wavtools.py`, `device_events.py`, `device_toast.py` and `device_watcher.py` (device changes, the toast wording, and noticing a switch when nothing is recording), `screen.py`, `screenshot.py` (choosing the area; its geometry is `selection.py`), `snap.py` (boxes to snap to), `flash.py` |
 | `transcription/` | `transcribe.py` (the whole flow), `models.py` (`ensure_model`: checks the model is complete, downloads it with progress), `analysis.py` (speech and echo detection), `engine.py` (the speech-to-text engine behind an interface: mlx-whisper today; a paused transcription continues only with the same engine and model), `decoding.py` (languages, hallucination filters, the burst loop), `checkpoint.py` (resume after pause), `segments.py` (merging, labels, markers), `diarize.py` (telling the other people apart, sherpa-onnx; `diarize_worker.py` is the process its models run in) |
 | `processing/` | `pipeline.py` (the processing flow), `jobs.py` (the meetings being processed: their states, and what each progress event means for their steps; listeners can subscribe to the events), `estimate.py` (how long each part should take) |
-| `core/` | what every part may use, importing nothing of the app: `progress.py` (the progress events: each carries its text, and whether it may be interrupted or must not be cancelled), `control.py` (pausing and cancelling; `Stopped` is raised from the progress reports), `ui_contract.py` (every message the pages post and the shape of what each page is sent; `tests/test_ui_contract.py` checks the pages against it), `fileio.py` (atomic writes), `throttle.py`, `timestamps.py`, `wav.py`, `paths.py`, `errors.py`, `claude_errors.py` |
-| `platforms/` | what differs per operating system, behind small interfaces (`interfaces.py`): running Claude Code as a process tree and lowering a thread's or process's priority, audio compression, the default audio devices, system-audio capture, opening files and the permission settings, text recognition, PDF pages, the pointer and screen grabs. `current()` picks the implementations once (`macos.py`, with `coreaudio.py`, and `quartz.py` for Vision, PDFKit and Quartz); a system without one says so when it is used. `helper_protocol.py` is the line protocol of the system-audio helper |
-| `summary/` | `summarize.py` (the Claude summary), `name_speakers.py` (Claude names the speakers from the transcript, and checks its answer), `docx_export.py` (Word export) |
-| `settings/` | `model.py` (`Settings`: every setting, typed, with its default; the names are the keys of `config.toml`), `config.py` (reading and writing `config.toml`, and paths), `api.py` (validation and the settings window's operations), `claude_models.py` (asks Claude Code which models it has: its stream-json `initialize` request, the one the Agent SDK uses), `rules.py` (what each setting accepts) |
+| `core/` | what every part may use, importing nothing of the app: `progress.py` (the progress events: each carries its text, and whether it may be interrupted or must not be cancelled), `control.py` (pausing and cancelling; `Stopped` is raised from the progress reports), `ui_contract.py` (every message the pages post and the shape of what each page is sent; `tests/test_ui_contract.py` checks the pages against it), `fileio.py` (atomic writes), `throttle.py`, `timestamps.py`, `wav.py`, `paths.py`, `errors.py`, `claude_errors.py`, `codex_errors.py` |
+| `platforms/` | what differs per operating system, behind small interfaces (`interfaces.py`): running Claude Code or Codex as a process tree and lowering a thread's or process's priority, audio compression, the default audio devices, system-audio capture, opening files and the permission settings, text recognition, PDF pages, the pointer and screen grabs. `current()` picks the implementations once (`macos.py`, with `coreaudio.py`, and `quartz.py` for Vision, PDFKit and Quartz); a system without one says so when it is used. `helper_protocol.py` is the line protocol of the system-audio helper |
+| `summary/` | `summarize.py` (the summary), `codex.py` (running Codex, locked down), `process.py` (running either program so it can be stopped), `name_speakers.py` (the AI names the speakers from the transcript, and checks its answer), `docx_export.py` (Word export) |
+| `settings/` | `model.py` (`Settings`: every setting, typed, with its default; the names are the keys of `config.toml`), `config.py` (reading and writing `config.toml`, and paths), `api.py` (validation and the settings window's operations), `claude_models.py` (asks Claude Code which models it has: its stream-json `initialize` request, the one the Agent SDK uses), `codex_models.py` (the same for Codex, through `codex app-server`), `rules.py` (what each setting accepts) |
 | `web/` | the pages shown in the bar's panels and the Settings window. One folder per page (`overlay`, `popup`, `notes`, `settings`): `<name>.html` with its `.css` and `.js` files beside it, in the order the page lists them (`popup` has one pair per popup: `tip`, `toast`, `ctl`, `menu`, `status`, `docs`); `shared/` holds what every page uses; `__init__.py` writes a page's files into its HTML so the web view can load it |
 | `desktop/` | macOS glue: `macos.py` (main thread, dialogs, notifications handed to the launcher, Dock), `player.py` (plays a sample of a voice), `hotkeys.py` (global hotkeys), `permissions.py` |
 | `integrations/mcp_server.py`, `cli.py`, `log.py` | MCP server for Claude Desktop, command line, logging |
@@ -793,8 +808,8 @@ The app is macOS-only today. A Windows version is planned; the macOS-specific pi
 Already portable: the processing pipeline, summarizing, the Word export, settings validation, prompts, the CLI and the MCP
 server. Contributions toward Windows support are welcome.
 
-Summaries come only from the **Claude Code CLI**, using your own Claude subscription. There is no API key and no other AI
-provider. Transcription does not use Claude and works without it.
+Summaries come from the **Claude Code CLI** or the **Codex CLI**, using your own subscription. The app takes no API key of its
+own. Transcription uses neither and works without them.
 
 ## License
 

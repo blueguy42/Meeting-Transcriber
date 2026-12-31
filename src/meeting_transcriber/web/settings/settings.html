@@ -87,7 +87,7 @@
         <div class="hint" id="diarizeHint">Labels them Others 1, Others 2…</div></div></div>
       <div class="row"><label>Names</label>
         <div><label class="check"><input type="checkbox" id="name_speakers"> Find names automatically</label>
-        <div class="hint">Claude reads the text. You can correct any name.</div></div></div>
+        <div class="hint"><span class="ai-name">Claude</span> reads the text. You can correct any name.</div></div></div>
       <div class="row"><label for="diarize_speakers">How many</label>
         <div><select id="diarize_speakers"><option value="0">Automatic</option></select>
         <div class="hint">Change only if the split looks wrong.</div></div></div>
@@ -106,7 +106,7 @@
 
   </section>
 
-  <!-- ===== Summaries: what Claude writes after a meeting ===== -->
+  <!-- ===== Summaries: what the AI writes after a meeting ===== -->
   <section class="tab" id="tab-summaries" hidden>
     <fieldset>
       <legend>Summary</legend>
@@ -121,14 +121,19 @@
     </fieldset>
 
     <fieldset>
-      <legend>What Claude reads</legend>
+      <legend>What <span class="ai-name">Claude</span> reads</legend>
       <div class="row"><label>Include</label>
         <div><label class="check"><input type="checkbox" id="use_notes"> My meeting notes</label><label class="check"><input type="checkbox" id="use_documents"> Documents I add</label><label class="check sub"><input type="checkbox" id="documents_ocr"> Read text inside images</label>
         <div class="hint">Image text is read on your Mac.</div></div></div>
     </fieldset>
 
     <fieldset>
-      <legend>Claude</legend>
+      <legend>AI</legend>
+      <div class="row"><label for="ai_provider">Use</label>
+        <div><select id="ai_provider">
+          <option value="claude">Claude Code</option><option value="codex">Codex</option></select>
+        <div class="hint" id="aiHint">Writes the summaries and finds speaker names.</div></div></div>
+      <div id="claudeRows">
       <div class="row"><label>Claude Code</label>
         <div><div class="inline"><span id="claudeState"></span><button class="btn" id="claudeAuto" hidden>Find automatically</button><button class="btn" id="chooseClaude">Choose another…</button></div>
         <input type="hidden" id="claude_path">
@@ -136,9 +141,19 @@
       <div class="row"><label for="claude_model">Model</label>
         <div><select id="claude_model"></select>
         <div class="hint" id="claudeModelHint"></div></div></div>
+      </div>
+      <div id="codexRows" hidden>
+      <div class="row"><label>Codex</label>
+        <div><div class="inline"><span id="codexState"></span><button class="btn" id="codexAuto" hidden>Find automatically</button><button class="btn" id="chooseCodex">Choose another…</button></div>
+        <input type="hidden" id="codex_path">
+        <div class="hint" id="codexFound"></div></div></div>
+      <div class="row"><label for="codex_model">Model</label>
+        <div><select id="codex_model"></select>
+        <div class="hint" id="codexModelHint"></div></div></div>
+      </div>
     </fieldset>
 
-    <div class="note">The transcript and screenshots are always sent to Claude, along with anything ticked above.</div>
+    <div class="note">The transcript and screenshots are always sent to <span class="ai-name">Claude</span>, along with anything ticked above.</div>
   </section>
 
   <!-- ===== Summary styles: the editor ===== -->

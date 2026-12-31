@@ -1,7 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const FIELDS = ["language", "model", "compress_audio", "default_prompt", "my_label", "others_label", "others_numbering",
-                "meetings_dir", "claude_path"];
+                "meetings_dir", "claude_path", "codex_path", "ai_provider"];
 const CHECKS = ["auto_summarize", "export_docx", "start_muted_mic", "start_muted_system", "diarize", "name_speakers", "overlay_in_captures", "use_notes", "use_documents", "documents_ocr"];
 for (let n = 1; n <= 12; n++) $("diarize_speakers").add(new Option(n === 1 ? "1 other person" : n + " other people", String(n)));
 const syncDiarize = () => { for (const id of ["diarize_speakers", "name_speakers", "others_numbering"]) $(id).disabled = !$("diarize").checked; };
@@ -147,7 +147,7 @@ function renderRoom() {  // the speech model takes only a short hint: say so onl
   let used = 0, left = 0;
   for (let i = 0; i < words.length; i++) { if (used + words[i].length > (state?.speech_room ?? 600)) { left = words.length - i; break; } used += words[i].length + (i ? 2 : 0); }
   $("tooMany").hidden = !left;
-  $("tooMany").textContent = left ? `Too many words ticked: the last ${left} won’t help speech recognition. Claude still gets all of them.` : "";
+  $("tooMany").textContent = left ? `Too many words ticked: the last ${left} won’t help speech recognition. The summary still gets all of them.` : "";
 }
 $("newGroup").addEventListener("click", async () => {
   const name = ((await ask({ title: "New group", body: "For example a team, a client or a project.", ok: "Create", input: "" })) || "").trim();
@@ -156,47 +156,69 @@ $("newGroup").addEventListener("click", async () => {
   groups.push({ name, on: true, words: [] }); openGroup = groups.length - 1; renderGroups(true);
 });
 
-// ---- Claude: which model, and where Claude Code is
-let claudeList = null;       // {models, default} as Claude Code answered, or {error}; null while asking
-let listedFor = null;        // which Claude Code the list is of
-let asked = 0;
-function fillModels() {
-  const sel = $("claude_model"), saved = state.values.claude_model || "";
+// ---- the AI: which one, which model, and where its program is
+const AIS = {
+  claude: { name: "Claude", product: "Claude Code", account: "uses your Claude subscription" },
+  codex: { name: "Codex", product: "Codex", account: "uses your ChatGPT account" },
+};
+for (const a of Object.values(AIS)) Object.assign(a, { list: null, listedFor: null, asked: 0 });  // list: {models, default} or {error}; null while asking
+const found = (ai) => $(ai + "_path").value || state[ai + "_found"] || "";
+const aiInUse = () => $("ai_provider").value || "claude";  // what is chosen on the page, saved or not
+function fillModels(ai) {
+  const sel = $(ai + "_model"), saved = state.values[ai + "_model"] || "", { list, product } = AIS[ai];
   const value = sel.dataset.saved === saved ? sel.value : saved;  // a choice not yet saved survives a refill
-  const models = claudeList?.models ?? [], d = claudeList?.default || state.claude_default || "";
+  const models = list?.models ?? [], d = list?.default || state[ai + "_default"] || "";
   sel.innerHTML = "";
-  sel.add(new Option("Claude Code default" + (d ? ` (${d})` : ""), ""));
+  sel.add(new Option(product + " default" + (d ? ` (${d})` : ""), ""));
   for (const m of models) sel.add(new Option(m.name, m.value));
   for (const v of new Set([saved, value])) {
-    if (v && !models.some((m) => m.value === v)) sel.add(new Option(v + (claudeList?.models ? " (not in Claude Code’s list)" : ""), v));
+    if (v && !models.some((m) => m.value === v)) sel.add(new Option(v + (list?.models ? ` (not in ${product}’s list)` : ""), v));
   }
   sel.value = value; sel.dataset.saved = saved;
-  describeModel();
+  describeModel(ai);
 }
-function describeModel() {
-  const m = claudeList?.models?.find((x) => x.value === $("claude_model").value);
-  $("claudeModelHint").textContent = claudeList === null ? "Asking Claude Code which models it has…"
-    : claudeList.error ? "Couldn’t get the list from Claude Code. " + claudeList.error
-    : m ? m.description : "The models your Claude Code offers.";
+function describeModel(ai) {
+  const { list, product } = AIS[ai], m = list?.models?.find((x) => x.value === $(ai + "_model").value);
+  $(ai + "ModelHint").textContent = list === null ? `Asking ${product} which models it has…`
+    : list.error ? `Couldn’t get the list from ${product}. ` + list.error
+    : m ? m.description : `The models your ${product} offers.`;
 }
-function showModels(list) { claudeList = list; fillModels(); }
-async function loadModels() {
-  const mine = ++asked;
-  showModels(null);
+function showModels(list, ai = "claude") { AIS[ai].list = list; fillModels(ai); }
+async function loadModels(ai) {
+  const mine = ++AIS[ai].asked;
+  showModels(null, ai);
   let list;
-  try { list = await call("claude_models"); } catch (e) { list = { error: e.message }; }
-  if (mine === asked) showModels(list);  // an older answer, for another Claude Code, is dropped
+  try { list = await call("claude_models", { ai }); } catch (e) { list = { error: e.message }; }
+  if (mine === AIS[ai].asked) showModels(list, ai);  // an older answer, for another program, is dropped
 }
-$("claude_model").addEventListener("change", describeModel);
-function showClaude() {
-  const own = $("claude_path").value, path = own || state.claude_found, ok = !!path;
-  $("claudeState").textContent = ok ? (own && own !== state.values.claude_path ? "Chosen · save to use it" : "✓ Found") : "✗ Not found";
-  $("claudeState").className = ok ? "ok" : "err";
-  $("claudeFound").textContent = ok ? path + " · uses your Claude subscription." : "Install Claude Code, or choose where it is.";
-  $("claudeAuto").hidden = !own;
+function refreshModels(ai) {  // ask again only when the saved program changed
+  const path = state.values[ai + "_path"] || state[ai + "_found"] || "";
+  if (path !== AIS[ai].listedFor) { AIS[ai].listedFor = path; loadModels(ai); } else fillModels(ai);
 }
-$("chooseClaude").addEventListener("click", () => run(async () => { const p = await call("choose_file"); if (p) { $("claude_path").value = p; showClaude(); } }));
-$("claudeAuto").addEventListener("click", () => { $("claude_path").value = ""; showClaude(); say("Save to let the app find Claude Code itself."); });
+function showProgram(ai) {
+  const own = $(ai + "_path").value, path = found(ai), ok = !!path, { product, account } = AIS[ai];
+  $(ai + "State").textContent = ok ? (own && own !== state.values[ai + "_path"] ? "Chosen · save to use it" : "✓ Found") : "✗ Not found";
+  $(ai + "State").className = ok ? "ok" : "err";
+  $(ai + "Found").textContent = ok ? `${path} · ${account}.` : `Install ${product}, or choose where it is.`;
+  $(ai + "Auto").hidden = !own;
+}
+function showAI() {  // the rows and the wording follow the choice
+  const ai = aiInUse();
+  for (const id of Object.keys(AIS)) { showProgram(id); $(id + "Rows").hidden = id !== ai; }
+  for (const el of document.querySelectorAll(".ai-name")) el.textContent = AIS[ai].name;
+  for (const o of $("ai_provider").options) o.textContent = AIS[o.value].product + (found(o.value) ? "" : " (not found)");
+}
+function renderAI() {
+  for (const ai of Object.keys(AIS)) if (ai === aiInUse()) refreshModels(ai); else fillModels(ai);
+  showAI();
+}
+$("ai_provider").addEventListener("change", () => { showAI(); refreshModels(aiInUse()); });
+for (const ai of Object.keys(AIS)) {
+  const Name = AIS[ai].name;
+  $(ai + "_model").addEventListener("change", () => describeModel(ai));
+  $("choose" + Name).addEventListener("click", () => run(async () => { const p = await call("choose_file"); if (p) { $(ai + "_path").value = p; showAI(); } }));
+  $(ai + "Auto").addEventListener("click", () => { $(ai + "_path").value = ""; showAI(); say(`Save to let the app find ${AIS[ai].product} itself.`); });
+}
 
 // ---- general settings
 function fill(values) {
@@ -234,7 +256,7 @@ function collect() {
   const pending = $("addWord");
   if (pending && openGroup >= 0) addWords(openGroup, pending.value);  // a word typed but not yet entered counts
   v.word_groups = groups;
-  v.claude_model = $("claude_model").value;
+  for (const ai of Object.keys(AIS)) v[ai + "_model"] = $(ai + "_model").value;
   v.diarize_speakers = Number($("diarize_speakers").value);
   v.screenshot_scale = Number(document.querySelector('input[name="screenshot_scale"]:checked')?.value);
   for (const k of HOTKEYS) v[k] = $(k).dataset.spec;
@@ -245,9 +267,7 @@ function render(snap) {
   const sel = $("default_prompt"); sel.innerHTML = "";
   for (const p of snap.prompts) sel.add(new Option(p.name, p.name));
   fill(snap.values);
-  const claude = snap.values.claude_path || snap.claude_found;
-  if (claude !== listedFor) { listedFor = claude; loadModels(); } else fillModels();
-  showClaude();
+  renderAI();
   $("restart").hidden = !snap.restart_needed;
   renderPrompts();
   if (snap.config_error) { say(`${snap.config_error} The settings shown are the defaults. Fix the file, or use Reset to defaults (the file is kept as config.toml.bak).`, "err"); configErrorShown = true; }
@@ -317,5 +337,5 @@ $("deletePrompt").addEventListener("click", async () => {
 });
 
 // ---- start
-window.start = () => run(async () => { const snap = await call("load"); listedFor = null; render(snap); });  // ask again each time it opens
+window.start = () => run(async () => { const snap = await call("load"); for (const a of Object.values(AIS)) a.listedFor = null; render(snap); });  // ask again each time it opens
 window.addEventListener("load", () => { if (window.webkit?.messageHandlers?.bridge) window.start(); });

@@ -45,8 +45,10 @@ jobs:
           swift build -c release
           swift test
 
+      # CVE-2026-137940 (Pillow 13.0.0): a crafted TIFF can crash an ImageMath divide, which the app does not use. No fixed
+      # Pillow is out yet: remove --ignore-vuln once there is one.
       - name: Known vulnerabilities in the dependencies
-        run: .venv/bin/python -m pip_audit --skip-editable  # (the app itself is installed editable and is not on PyPI, so it is skipped)
+        run: .venv/bin/python -m pip_audit --skip-editable --ignore-vuln CVE-2026-137940  # (the app itself is installed editable and is not on PyPI, so it is skipped)
 
   install:
     runs-on: macos-15

@@ -38,8 +38,8 @@
     const shots = s.tab === "shots", counts = tabCounts(s);
     const tab = (id, name) => '<button class="dtab' + (s.tab === id ? " on" : "") + '" data-act="docs_tab" data-id="' + id + '" role="tab" aria-selected="' + (s.tab === id) + '">' + name +
       '<i class="' + (counts[id].busy ? "busy" : "") + '" data-n="' + id + '">' + counts[id].text + "</i></button>";
-    const empty = shots ? '<div class="empty"><b>No screenshots yet</b>Capture a slide or a chart: Claude looks at it when writing the summary.</div>'
-      : '<div class="empty"><b>No documents yet</b>Add an agenda, slides or a report to give Claude more context for the summary.</div>';
+    const empty = shots ? '<div class="empty"><b>No screenshots yet</b>Capture a slide or a chart: it is looked at when the summary is written.</div>'
+      : '<div class="empty"><b>No documents yet</b>Add an agenda, slides or a report to give the summary more context.</div>';
     const items = shots ? s.shots : s.docs;
     const body = items.length ? items.map((i) => shots ? shotRow(s, i) : docRow(s, i)).join("") : empty;
     wrap.style.flexDirection = s.side === "right" ? "row-reverse" : "row";

@@ -168,6 +168,32 @@ def list_prompts() -> list[str]:
     return sorted(p.stem for p in prompts_dir().glob("*.md"))
 
 
+AI_NAMES = {"claude": "Claude", "codex": "Codex"}  # as the app says it
+AI_PRODUCTS = {"claude": "Claude Code", "codex": "Codex"}  # the program it runs
+
+
+def find_ai(cfg: Settings) -> str | None:
+    return find_codex(cfg) if cfg.ai_provider == "codex" else find_claude(cfg)
+
+
+def find_codex(cfg: Settings) -> str | None:
+    if cfg.codex_path:  # (as for Claude below: a chosen path that is gone is not replaced by another)
+        own = Path(cfg.codex_path).expanduser()
+        return str(own) if own.is_file() and os.access(own, os.X_OK) else None
+    extra = os.pathsep.join([str(Path.home() / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"])
+    found = shutil.which("codex", path=extra + os.pathsep + os.environ.get("PATH", ""))
+    if found:
+        return found
+    # npm under nvm, then the copies the ChatGPT and Codex desktop apps ship.
+    def version(p: Path):
+        return [int(x) if x.isdigit() else 0 for x in p.parents[1].name.lstrip("v").split(".")]
+
+    builds = sorted(Path.home().glob(".nvm/versions/node/*/bin/codex"), key=version, reverse=True)
+    builds += [Path(app) / "Contents/Resources/codex-cli/bin/codex" for app in ("/Applications/ChatGPT.app", "/Applications/Codex.app")]
+    builds += [Path("/Applications/Codex.app/Contents/Resources/codex")]
+    return next((str(p) for p in builds if p.is_file() and os.access(p, os.X_OK)), None)
+
+
 def find_claude(cfg: Settings) -> str | None:
     if cfg.claude_path:
         # The path chosen in Settings (as validated there: `~` allowed); gone since, it is not found, so the user is told to choose again

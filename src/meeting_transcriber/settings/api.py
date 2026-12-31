@@ -12,7 +12,7 @@ import shutil
 from pathlib import Path
 
 from ..core import fileio
-from . import claude_models, config
+from . import claude_models, codex_models, config
 from . import rules
 from .rules import COMPRESSION, HOTKEY, HOTKEYS, LANGUAGES, MAX_GROUPS, MAX_WORDS, MODIFIER, PROMPT_ROOM  # noqa: F401  (also read from here)
 from .model import Settings
@@ -27,7 +27,7 @@ EDITABLE = [
     "language", "model", "word_groups", "my_label", "others_label", "others_numbering", "compress_audio", "export_docx",
     "auto_summarize", "default_prompt", "hotkey_record", "hotkey_screenshot",
     "hotkey_mute_mic", "hotkey_mute_system", "hotkey_notes", "hotkey_notes_time", "use_notes", "hotkey_documents", "use_documents", "documents_ocr", "start_muted_mic", "start_muted_system", "diarize", "diarize_speakers", "name_speakers", "meetings_dir",
-    "screenshot_scale", "claude_path", "claude_model", "overlay_in_captures",
+    "screenshot_scale", "claude_path", "claude_model", "ai_provider", "codex_path", "codex_model", "overlay_in_captures",
 ]
 
 
@@ -71,12 +71,17 @@ def claude_default() -> str:
     return named if isinstance(named, str) else ""
 
 
-def models() -> dict:
-    """The models the saved Claude Code offers. Takes a second or two: call it off the main thread."""
-    claude = config.find_claude(_current())
-    if not claude:
-        raise RuntimeError("Claude Code was not found.")
-    return claude_models.choices(claude_models.ask(claude), claude_default())
+def models(ai: str | None = None) -> dict:
+    """The models the saved Claude Code or Codex offers (`ai`: which; default the one in use). Takes a second or two: call it
+    off the main thread."""
+    cfg = _current()
+    ai = ai or cfg.ai_provider
+    exe = config.find_codex(cfg) if ai == "codex" else config.find_claude(cfg)
+    if not exe:
+        raise RuntimeError(f"{config.AI_PRODUCTS[ai]} was not found.")
+    if ai == "codex":
+        return codex_models.choices(codex_models.ask(exe), codex_models.own_choice()[0])
+    return claude_models.choices(claude_models.ask(exe), claude_default())
 
 
 def _current():
@@ -98,6 +103,8 @@ def snapshot() -> dict:
         "screen_px": screen_pixels(),
         "claude_found": config.find_claude(cfg) or "",
         "claude_default": claude_default(),
+        "codex_found": config.find_codex(cfg) or "",
+        "codex_default": codex_models.own_choice()[0],
         "speech_room": PROMPT_ROOM,
         "config_error": config_error or "",
     }

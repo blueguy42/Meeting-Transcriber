@@ -27,8 +27,11 @@
 # auto_summarize = true          # summarize when a recording stops (false = transcript only)
 # default_prompt = "default"     # a file name in the prompts/ folder, without .md
 
+# ai_provider = "claude"         # who writes the summaries: "claude" (Claude Code) or "codex"
 # claude_path = ""               # leave empty to auto-detect
 # claude_model = ""              # e.g. "sonnet"; empty = your Claude Code default
+# codex_path = ""                # leave empty to auto-detect
+# codex_model = ""               # empty = your Codex default
 
 # After transcribing, shrink the audio: "aac" (~30 MB/hour), "flac" (lossless) or "off".
 # compress_audio = "aac"
