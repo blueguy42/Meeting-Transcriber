@@ -50,6 +50,9 @@ class FakeCodex(unittest.TestCase):
         env = mock.patch.dict(os.environ, {"MT_FAKE_CODEX_LOG": str(self.log), "CODEX_HOME": str(home)})
         env.start()
         self.addCleanup(env.stop)
+        styles = mock.patch.object(config, "prompts_dir", return_value=config.RESOURCES / "prompts")  # (not this Mac's own)
+        styles.start()
+        self.addCleanup(styles.stop)
         self.folder = self.tmp / "meetings" / "2026-10-29_1000"
         self.folder.mkdir(parents=True)
         self.meeting = Meeting(self.folder)
