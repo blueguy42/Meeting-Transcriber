@@ -1,4 +1,4 @@
-"""Names for the other speakers, from the transcript: Claude reads it (text only, no audio) and names the speakers it has proof for.
+"""Names for the other speakers, from the transcript: the AI (Claude or Codex) reads it (text only, no audio) and names the speakers it has proof for.
 
 Proof means a line of the transcript that shows the name: a self-introduction, being addressed and answering, a roll call.
 Whatever Claude returns is checked here before it is used: the proof must really be in the transcript, no two speakers may get the
@@ -16,6 +16,7 @@ from ..meetings.meeting import Meeting
 from ..settings import config
 from ..settings.model import Settings
 from ..transcription.segments import title_terms
+from . import codex
 from .summarize import _run_claude, notes_block
 
 log = logging.getLogger(__name__)
@@ -160,36 +161,47 @@ def _says_more(reply: str) -> bool:
             or not isinstance(entries, list) or any(not isinstance(x, dict) or set(x) - {"label", "name", "evidence"} for x in entries))
 
 
-def name_speakers(meeting: Meeting, cfg: Settings) -> dict[str, dict]:
-    """Ask Claude, keep what checks out, write it to meta.json and transcript.md. -> what was named. Raises if Claude cannot be run."""
-    claude = config.find_claude(cfg)
-    if not claude:
-        raise RuntimeError("Claude Code was not found")
-    labels = speakers.raw_labels(meeting, cfg)
-    if not labels:
-        return {}
-    one, two, four = (speakers.raw_label(meeting, cfg, n) for n in (1, 2, 4))  # as this transcript writes them
-    stdin = PROMPT.format(mine=cfg.my_label, one=one, two=two, four=four) + _context(meeting, cfg) + "Transcript:\n" + meeting.transcript_file.read_text(encoding="utf-8")
+def _ask_claude(claude: str, cfg: Settings, stdin: str, meeting: Meeting) -> tuple[str, int, str]:
+    """-> (the answer, exit code, why there is no answer)."""
     # text in, text out: no tool exists for this run and no MCP server is loaded (your own Claude Code settings still apply in -p mode),
     # so nothing in the transcript can make it read, run or send anything
     cmd = [claude, "-p", "--tools", "", "--strict-mcp-config", "--setting-sources", "user"]  # (no CLAUDE.md from the folders)
     if cfg.claude_model:
         cmd += ["--model", cfg.claude_model]
-    env = platforms.tool_env()
-    r = _run_claude(cmd, stdin, meeting.folder, env, timeout=600)
+    r = _run_claude(cmd, stdin, meeting.folder, platforms.tool_env(), timeout=600)
     if r.returncode != 0 or not r.stdout.strip():
-        error = claude_errors.failure(r.returncode, r.stdout, r.stderr)
+        return "", r.returncode, claude_errors.failure(r.returncode, r.stdout, r.stderr)
+    return r.stdout, r.returncode, ""
+
+
+def name_speakers(meeting: Meeting, cfg: Settings) -> dict[str, dict]:
+    """Ask the AI chosen in Settings, keep what checks out, write it to meta.json and transcript.md. -> what was named. Raises if it cannot be run."""
+    ai = cfg.ai_provider
+    exe = config.find_ai(cfg)
+    if not exe:
+        raise RuntimeError(f"{config.AI_PRODUCTS[ai]} was not found")
+    labels = speakers.raw_labels(meeting, cfg)
+    if not labels:
+        return {}
+    one, two, four = (speakers.raw_label(meeting, cfg, n) for n in (1, 2, 4))  # as this transcript writes them
+    stdin = PROMPT.format(mine=cfg.my_label, one=one, two=two, four=four) + _context(meeting, cfg) + "Transcript:\n" + meeting.transcript_file.read_text(encoding="utf-8")
+    if ai == "codex":  # no meeting file tools: text in, text out
+        answer = codex.run(exe, cfg, stdin, meeting.folder, 600)
+        reply, returncode, error = answer.text, answer.returncode, answer.error
+    else:
+        reply, returncode, error = _ask_claude(exe, cfg, stdin, meeting)
+    if error:
         try:
-            speakers.note_failure(meeting, cfg, r.returncode, error)
+            speakers.note_failure(meeting, cfg, returncode, error)
         except OSError:
             log.warning("Could not record the failed naming in speakers.json", exc_info=True)  # (the reason below matters more)
         raise RuntimeError(error)
-    named, proposals = judge(r.stdout, meeting, cfg)
-    mentioned, unfound = people(r.stdout, meeting, cfg)
-    same = [[speakers.who(meeting, cfg, x).get("voice", x) for x in g] for g in _same(_data(r.stdout) or {})]
-    run = {"model": cfg.claude_model or "default", "proposals": proposals, "same": same, "people": mentioned, "people_not_found": unfound}
-    if _says_more(r.stdout):
-        run["reply"] = r.stdout[:MAX_REPLY]
+    named, proposals = judge(reply, meeting, cfg)
+    mentioned, unfound = people(reply, meeting, cfg)
+    same = [[speakers.who(meeting, cfg, x).get("voice", x) for x in g] for g in _same(_data(reply) or {})]
+    run = {"model": (cfg.codex_model if ai == "codex" else cfg.claude_model) or "default", "ai": ai, "proposals": proposals, "same": same, "people": mentioned, "people_not_found": unfound}
+    if _says_more(reply):
+        run["reply"] = reply[:MAX_REPLY]
     speakers.add_claude_run(meeting, cfg, run)
-    log.info("Speakers of %s: Claude named %d of %d (%d proposals not used)", meeting.name, len(named), len(labels), sum(1 for p in proposals if "unused" in p))
+    log.info("Speakers of %s: %s named %d of %d (%d proposals not used)", meeting.name, config.AI_NAMES[ai], len(named), len(labels), sum(1 for p in proposals if "unused" in p))
     return named

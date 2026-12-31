@@ -85,8 +85,17 @@ def check(key: str, v, prompt_exists: Callable[[str], bool] | None = None, on_di
         if v and on_disk and not (Path(v).expanduser().is_file() and os.access(Path(v).expanduser(), os.X_OK)):  # (X_OK is true for a folder too)
             raise ValueError("That Claude path is not an executable file.")
         return v
-    if key == "claude_model":
+    if key in ("claude_model", "codex_model"):
         return text(60, allow_empty=True)
+    if key == "codex_path":
+        v = text(500, allow_empty=True)
+        if v and on_disk and not (Path(v).expanduser().is_file() and os.access(Path(v).expanduser(), os.X_OK)):
+            raise ValueError("That Codex path is not an executable file.")
+        return v
+    if key == "ai_provider":
+        if v not in ("claude", "codex"):
+            raise ValueError("The AI must be claude or codex.")
+        return v
     if key in ("allowed_languages", "vocabulary"):  # (not on the Settings page: only in config.toml)
         if not isinstance(v, (list, tuple)) or not all(isinstance(x, str) and 0 < len(x.strip()) <= 60 and "\n" not in x for x in v):
             raise ValueError(f"{key} must be a list of short texts.")

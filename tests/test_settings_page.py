@@ -254,7 +254,7 @@ class Page(InAFolder):
         return self.js("document.getElementById('claudeModelHint').textContent")
 
     def answer(self, result):
-        self.js(f"++asked; showModels({json.dumps(result)})")
+        self.js(f"++AIS.claude.asked; showModels({json.dumps(result)})")
 
     def test_the_model_list_is_what_claude_code_answers(self):
         self.answer(claude_models.choices(ENTRIES))

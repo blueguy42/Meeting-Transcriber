@@ -172,9 +172,11 @@ class NamingSkipped(Event):
 
 @dataclass(frozen=True)
 class Summarizing(Event):
+    ai: str = "Claude"
+
     @property
     def text(self) -> str:
-        return "Summarizing with Claude…"
+        return f"Summarizing with {self.ai}…"
 
 
 @dataclass(frozen=True)
@@ -195,6 +197,10 @@ SUMMARIZING = Summarizing()
 DOCX = Saving()
 NAMING = Naming()
 MATCHING_VOICES = MatchingVoices()
+
+
+def summarizing(ai: str) -> Summarizing:
+    return Summarizing(ai)
 
 
 def transcribing(label: str, fraction: float | None = None, bursts: int | None = None) -> Transcribing:

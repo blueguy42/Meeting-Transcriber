@@ -132,7 +132,7 @@ class SettingsWindow:
                 if isinstance(result, dict) and "values" in result:
                     result["restart_needed"] = self.needs_restart(result["values"])
             elif op == "claude_models":
-                threading.Thread(target=self._list_models, args=(rid,), daemon=True).start()
+                threading.Thread(target=self._list_models, args=(rid, args.get("ai")), daemon=True).start()
                 return  # answered when Claude Code has
             elif op == "choose_folder":
                 result = self._choose_folder()
@@ -157,13 +157,13 @@ class SettingsWindow:
     def _reply(self, rid, ok: bool, payload) -> None:
         self.web.evaluateJavaScript_completionHandler_(f"window.__reply({_js(rid)}, {_js(ok)}, {_js(payload)})", None)
 
-    def _list_models(self, rid) -> None:
+    def _list_models(self, rid, ai=None) -> None:
         try:
-            ok, payload = True, api.models()
+            ok, payload = True, api.models(ai)
         except RuntimeError as e:
             ok, payload = False, str(e)
         except Exception as e:
-            log.exception("Listing Claude models failed")
+            log.exception("Listing the AI's models failed")
             ok, payload = False, f"Unexpected error: {e}"
         AppHelper.callAfter(self._reply, rid, ok, payload)
 
@@ -176,7 +176,7 @@ class SettingsWindow:
         return str(panel.URL().path()) if panel.runModal() == 1 else None
 
     def _choose_file(self):
-        """Pick a program (the Claude Code command); hidden folders are shown, it usually lives in one."""
+        """Pick a program (the Claude Code or Codex command); hidden folders are shown, it usually lives in one."""
         panel = NSOpenPanel.openPanel()
         panel.setCanChooseDirectories_(False)
         panel.setCanChooseFiles_(True)

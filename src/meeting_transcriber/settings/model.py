@@ -42,7 +42,7 @@ class Settings:
     # Tell the other people in a meeting apart ("Others 1", "Others 2"...). 0 = work out how many; or a number.
     diarize: bool = True
     diarize_speakers: int = 0
-    name_speakers: bool = True  # Claude names the other speakers from the transcript, when it can prove a name
+    name_speakers: bool = True  # the AI names the other speakers from the transcript, when it can prove a name
     my_label: str = "Me"
     others_label: str = "Others"
     others_numbering: str = "numbers"  # how the other people are counted: "numbers" (Others 1), "letters" (Others A) or "roman" (Others I)
@@ -72,6 +72,12 @@ class Settings:
     # Path to the `claude` CLI; empty = auto-detect.
     claude_path: str = ""
     claude_model: str = ""
+    # Which AI writes the summaries and names the speakers: "claude" or "codex". Never switched for you: it decides where
+    # your meetings are sent.
+    ai_provider: str = "claude"
+    # Path to the `codex` CLI; empty = auto-detect.
+    codex_path: str = ""
+    codex_model: str = ""
     # After transcribing, shrink the audio: "aac" (~30 MB/hour, recommended), "flac" (lossless,
     # ~110 MB/hour) or "off" (keep ~230 MB/hour WAVs). The WAV is deleted only after the compressed file is verified.
     compress_audio: str = "aac"

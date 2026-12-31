@@ -11,7 +11,7 @@ from ..summary.name_speakers import name_speakers
 from ..summary.summarize import summarize_meeting
 from ..transcription import transcribe_meeting
 from ..core.control import Stopped
-from ..core.progress import audio_compression, DOCX, NAMING, naming_skipped, SUMMARIZING, word_export_failed
+from ..core.progress import audio_compression, DOCX, NAMING, naming_skipped, summarizing, word_export_failed
 
 UNTITLED = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{4}(-\d+)?$")  # e.g. 2026-10-07_1030
 
@@ -24,7 +24,7 @@ def process(meeting: Meeting, cfg: Settings, prompt_name: str | None = None, pro
     name_the_speakers(meeting, cfg, progress)
     if not cfg.auto_summarize:
         return meeting, transcript
-    progress(SUMMARIZING)
+    progress(summarizing(config.AI_NAMES[cfg.ai_provider]))
     return finish(meeting, cfg, summarize_meeting(meeting, cfg, prompt_name), progress)
 
 
@@ -40,23 +40,23 @@ def after_transcript(meeting: Meeting, cfg: Settings, prompt_name: str | None = 
         name_the_speakers(meeting, cfg, progress)
     if not (cfg.auto_summarize if summarize is None else summarize):
         return meeting, meeting.transcript_file
-    progress(SUMMARIZING)
+    progress(summarizing(config.AI_NAMES[cfg.ai_provider]))
     return finish(meeting, cfg, summarize_meeting(meeting, cfg, prompt_name), progress)
 
 
 def naming_possible(cfg: Settings) -> bool:
-    """Can Claude name the speakers at all: it is on, the other people are told apart, Claude Code is there. (Before a
+    """Can the AI name the speakers at all: it is on, the other people are told apart, Claude Code or Codex is there. (Before a
     transcript is written this is all that is known, e.g. when a job is queued.)"""
-    return bool(cfg.name_speakers and cfg.diarize and config.find_claude(cfg))
+    return bool(cfg.name_speakers and cfg.diarize and config.find_ai(cfg))
 
 
 def naming_wanted(meeting: Meeting, cfg: Settings) -> bool:
-    """Is it worth asking Claude for the speakers' names: naming is possible and the transcript has other speakers to name."""
+    """Is it worth asking the AI for the speakers' names: naming is possible and the transcript has other speakers to name."""
     return naming_possible(cfg) and bool(speakers.raw_labels(meeting, cfg))
 
 
 def name_the_speakers(meeting: Meeting, cfg: Settings, progress=print) -> None:
-    """After a transcript is written: names the user chose stay, then Claude names the others it has proof for.
+    """After a transcript is written: names the user chose stay, then the AI names the others it has proof for.
     Never fails the meeting: without names the transcript is just as good as it was."""
     speakers.apply_saved(meeting, cfg)
     if not naming_wanted(meeting, cfg):
@@ -86,7 +86,7 @@ def summarize_existing(meeting: Meeting, cfg: Settings, prompt_name: str | None 
         for note in compress_meeting(meeting, cfg.compress_audio):
             progress(audio_compression(note))
         name_the_speakers(meeting, cfg, progress)
-    progress(SUMMARIZING)
+    progress(summarizing(config.AI_NAMES[cfg.ai_provider]))
     return finish(meeting, cfg, summarize_meeting(meeting, cfg, prompt_name), progress)
 
 
@@ -147,7 +147,7 @@ def rename_with_title(meeting: Meeting, summary: Path) -> Meeting:
 
 
 def name_existing(meeting: Meeting, cfg: Settings, progress=print) -> tuple[Meeting, Path]:
-    """Name the speakers of a finished meeting (asks Claude, whatever the 'name speakers' setting says: you asked)."""
+    """Name the speakers of a finished meeting (asks the AI, whatever the 'name speakers' setting says: you asked)."""
     if not meeting.has_transcript:
         raise ValueError("This meeting has no transcript yet.")
     if not speakers.raw_labels(meeting, cfg):

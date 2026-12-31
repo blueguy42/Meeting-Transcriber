@@ -118,7 +118,7 @@
     }).join("");
     let extra = "";
     if (j.speakersStale) extra += '<div class="snote">The summary still uses the old names.</div><div class="btns"><button class="b main" data-act="resummarize" data-job="' + j.id + '">Update summary</button></div>';
-    else if (!j.speakersChecked && j.canName) extra += '<div class="btns"><button class="b" data-act="namespeakers" data-job="' + j.id + '">Name speakers</button></div><div class="snote">Claude reads the transcript and names the people it finds proof for.</div>';
+    else if (!j.speakersChecked && j.canName) extra += '<div class="btns"><button class="b" data-act="namespeakers" data-job="' + j.id + '">Name speakers</button></div><div class="snote">The transcript is read and people it proves are there get their names.</div>';
     return '<div class="spw">' + head + rows + extra + "</div>";
   }
 
