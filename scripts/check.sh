@@ -52,7 +52,9 @@ echo "$out" | sed 's/\x1b\[[0-9;]*m//g' | grep -E "Test run with" | sed 's/^/  /
 
 echo "→ known vulnerabilities in the installed packages"
 if "$PY" -m pip_audit --version >/dev/null 2>&1; then
-  "$PY" -m pip_audit --skip-editable  # (the app itself is installed editable and is not on PyPI, so it is skipped)
+  # CVE-2026-137940 (Pillow 13.0.0): a crafted TIFF can crash an ImageMath divide, which the app does not use. No fixed
+  # Pillow is out yet: remove --ignore-vuln once there is one.
+  "$PY" -m pip_audit --skip-editable --ignore-vuln CVE-2026-137940  # (the app itself is installed editable and is not on PyPI, so it is skipped)
 else
   echo "✗ pip-audit is not installed, so this check did not run. Install it once with:" >&2
   echo "    $PY -m pip install pip-audit" >&2
